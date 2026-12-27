@@ -1,0 +1,11 @@
+{
+  "name": "FCEUmm",
+  "version": "pinned-source",
+  "license": "GPL-2.0-only",
+  "source": "https://github.com/libretro/libretro-fceumm",
+  "revision": "77468e568d9fe9c48d684ca911f1a3fe7259fdf7",
+  "bundled_component": "Android arm64-v8a and armeabi-v7a libretro core",
+  "local_source": "third_party/fceumm",
+  "detox_frontend": "native/retro",
+  "notes": "No ROMs, BIOS files or game artwork are included."
+}

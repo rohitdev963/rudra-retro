@@ -1,0 +1,80 @@
+<p align="center">
+  <img src="res/drawable-nodpi/detox_tv_banner.png" alt="Rudra Retro TV Banner" width="600" />
+</p>
+
+<h1 align="center">Rudra Retro TV</h1>
+
+<p align="center">
+  Standalone, BYO-ROMs retro console &amp; wireless QR phone gamepad for Android TV (Leanback) and Android phones/tablets.
+</p>
+
+<p align="center">
+  <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
+  <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.0.0-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
+</p>
+
+> **BYO-ROMs Notice:** Zero ROMs, BIOS files, or copyrighted game assets are bundled. Bring your own legally owned game files via Android Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) or upload directly from your phone over local Wi-Fi.
+
+## Highlights
+- **Multi-System Console Shelf:** Clean D-pad TV UI with console glyphs, sorting, search, favorites, auto-theme accents, live diagnostics, and low-RAM motion gating.
+- **Wireless QR Phone Gamepad:** Built-in local WebSocket gamepad & ROM uploader (`port 8766`) — scan the TV QR code with any phone browser, zero extra app required.
+- **Isolated `:retro` Process:** Emulation runs inside `RetroPlayerActivity` (`android:process=":retro"`) so crashes or memory spikes never disrupt the library UI.
+- **16 KB Page-Size Ready:** Custom JNI bridge (`librudraretro.so`, `com.rudra.retro.RetroNativeBridge`) compiled with `-Wl,-z,max-page-size=16384`.
+- **Save States, Rewind, Cheats & Shaders:** Full in-game menu with battery SRAM, memory cards, disk swapping, display filters, and RetroAchievements support.
+- **Side-by-Side Safe:** Uses package `com.rudra.retro` and dedicated ports (`8766`, IPC `41983`/`41984`), so it installs cleanly alongside other launchers.
+
+## Supported Platforms (Release APK Cores)
+| System | Core Library |
+| --- | --- |
+| NES / Famicom | `libretro.so` (FCEUmm) |
+| SNES / Super Famicom | `libsnes9x2010.so` (Snes9x 2010) |
+| Game Boy / Color / Advance | `libmgba.so` (mGBA) |
+| Genesis / Master System / Game Gear / Sega CD / SG-1000 | `libgenesis_plus_gx.so` (Genesis Plus GX) |
+| PlayStation (PS1) | `libpcsx_rearmed.so` (PCSX ReARMed) |
+| Arcade / CPS1–3 / Neo Geo | `libfbneo_libretro.so` + `libfbalpha2012_libretro.so` |
+| JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
+
+## Install Release APK
+1. Download `Rudra-Retro-1.0.0-release.apk` and `Rudra-Retro-1.0.0-release.apk.sha256` from the [Releases](../../releases) page.
+2. Verify checksum and install via ADB:
+
+```bash
+sha256sum -c Rudra-Retro-1.0.0-release.apk.sha256
+adb install -r Rudra-Retro-1.0.0-release.apk
+```
+
+Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).
+
+## Build From Source
+Requires **JDK 17**, **Android SDK Platform 34** + Build-Tools `34.0.0`, and **Android NDK r27+**.
+
+```bash
+export JAVA_HOME=/path/to/jdk-17
+export ANDROID_HOME=/path/to/android-sdk
+export ANDROID_NDK_HOME=/path/to/android-ndk
+
+# Build signed APK (generates a local debug keystore in ./signing/)
+python tools/build_retro.py
+
+# Or build unsigned without any keystore
+python tools/build_retro.py --unsigned
+
+# Include prebuilt libretro cores placed under ./prebuilt-libs/{arm64-v8a,armeabi-v7a}/
+python tools/build_retro.py --prebuilt-dir /path/to/cores
+```
+
+Use `KEYSTORE_PATH`, `KEYSTORE_ALIAS`, and `KEYSTORE_PASS` environment variables to sign with your own release key. Never commit keystores.
+
+## Architecture
+- `src/com/rudra/retro/RetroMainActivity.java` — Standalone Leanback/phone entry screen
+- `src/com/rudra/retro/RetroStationUI.java` — Console shelf, filtering, artwork/cheats fetch, QR pairing dialog
+- `src/com/rudra/retro/RetroPlayerActivity.java` — Isolated `:retro` emulator host (audio, input, states, rewind)
+- `src/com/rudra/retro/PhoneCompanionServer.java` — Local HTTP/WebSocket server for QR gamepad & ROM upload
+- `native/retro/frontend.c` — C11 JNI bridge exporting all 25 `RetroNativeBridge` native methods
+
+## Licenses
+- Original app code: [MIT License](LICENSE).
+- Third-party fonts, icons, web UI credits, and libretro core licenses: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- Security disclosures: [SECURITY.md](SECURITY.md).
