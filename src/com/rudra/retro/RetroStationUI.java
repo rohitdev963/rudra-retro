@@ -2414,16 +2414,36 @@ final class RetroStationUI {
         return fetchOnlineCoverInternal(baseUrl,file,reachable,signal,0);
     }
 
+    private static HttpURLConnection openHttpsVerified(String startUrl,int connectMs,int readMs,String ua,String accept,CancellationSignal signal,String cancelThreadName)throws IOException{
+        String current=startUrl;
+        for(int hop=0;hop<5;hop++){
+            if(signal!=null)signal.throwIfCanceled();
+            URL parsed=new URL(current);
+            if(!"https".equalsIgnoreCase(parsed.getProtocol()))throw new IOException("Blocked non-HTTPS URL");
+            HttpURLConnection conn=(HttpURLConnection)parsed.openConnection();
+            if(signal!=null){final HttpURLConnection active=conn;signal.setOnCancelListener(()->{Thread t=new Thread(active::disconnect,cancelThreadName);t.setDaemon(true);t.start();});}
+            conn.setConnectTimeout(connectMs);conn.setReadTimeout(readMs);conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent",ua);
+            if(accept!=null)conn.setRequestProperty("Accept",accept);
+            int code=conn.getResponseCode();
+            if(code==HttpURLConnection.HTTP_MOVED_PERM||code==HttpURLConnection.HTTP_MOVED_TEMP||code==HttpURLConnection.HTTP_SEE_OTHER||code==307||code==308){
+                String loc=conn.getHeaderField("Location");
+                conn.disconnect();
+                if(loc==null||loc.isEmpty())throw new IOException("Redirect without location");
+                current=new URL(parsed,loc).toString();
+                continue;
+            }
+            return conn;
+        }
+        throw new IOException("Too many redirects");
+    }
+
     private static Bitmap fetchOnlineCoverInternal(String baseUrl,String file,boolean[] reachable,CancellationSignal signal,int depth)throws IOException{
         HttpURLConnection connection=null;
         try{
             if(signal!=null)signal.throwIfCanceled();
             String address=baseUrl+android.net.Uri.encode(file,"/");
-            connection=(HttpURLConnection)new URL(address).openConnection();
-            if(signal!=null){final HttpURLConnection active=connection;signal.setOnCancelListener(()->{Thread t=new Thread(active::disconnect,"Detox-ArtCancel");t.setDaemon(true);t.start();});signal.throwIfCanceled();}
-            connection.setConnectTimeout(3000);connection.setReadTimeout(4500);connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent","RudraLauncher-RetroArtwork/1.2");
-            connection.setRequestProperty("Accept","image/png,image/*;q=0.9,*/*;q=0.5");
+            connection=openHttpsVerified(address,3000,4500,"RudraLauncher-RetroArtwork/1.2","image/png,image/*;q=0.9,*/*;q=0.5",signal,"Detox-ArtCancel");
             int code=connection.getResponseCode();if(signal!=null)signal.throwIfCanceled();if(reachable!=null)reachable[0]=true;
             if(code==HttpURLConnection.HTTP_NOT_FOUND||code==HttpURLConnection.HTTP_GONE)return null;
             if(code!=HttpURLConnection.HTTP_OK)throw new IOException("Artwork source returned HTTP "+code);
@@ -2671,10 +2691,7 @@ final class RetroStationUI {
         HttpURLConnection connection=null;
         try{
             if(signal!=null)signal.throwIfCanceled();
-            connection=(HttpURLConnection)new URL(address).openConnection();
-            if(signal!=null){final HttpURLConnection active=connection;signal.setOnCancelListener(()->{Thread t=new Thread(active::disconnect,"Detox-CheatCancel");t.setDaemon(true);t.start();});signal.throwIfCanceled();}
-            connection.setConnectTimeout(3000);connection.setReadTimeout(maxBytes>RetroCheatPolicy.MAX_CHT_BYTES?12000:4500);connection.setInstanceFollowRedirects(true);
-            connection.setRequestProperty("User-Agent","RudraLauncher-RetroCheats/1.2");
+            connection=openHttpsVerified(address,3000,maxBytes>RetroCheatPolicy.MAX_CHT_BYTES?12000:4500,"RudraLauncher-RetroCheats/1.2",null,signal,"Detox-CheatCancel");
             int code=connection.getResponseCode();if(signal!=null)signal.throwIfCanceled();if(reachable!=null)reachable[0]=true;
             if(code==HttpURLConnection.HTTP_NOT_FOUND||code==HttpURLConnection.HTTP_GONE)return null;
             if(code!=HttpURLConnection.HTTP_OK)throw new IOException("Cheat catalog returned HTTP "+code);

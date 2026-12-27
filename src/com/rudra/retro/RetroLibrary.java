@@ -857,9 +857,11 @@ final class RetroLibrary {
         }
         byte[] bestHeader=null;
         int bestScore=Integer.MIN_VALUE;
+        int entryCount=0;
         try(java.util.zip.ZipInputStream zis=new java.util.zip.ZipInputStream(new java.io.BufferedInputStream(new FileInputStream(stagedFile)))){
             java.util.zip.ZipEntry entry;
             while((entry=zis.getNextEntry())!=null){
+                if(++entryCount>256)throw new IOException("Zip archive contains too many entries");
                 if(entry.isDirectory())continue;
                 String entryName=entry.getName();
                 String entryExt=entryName==null?"":RetroGamePolicy.extension(entryName);
@@ -913,9 +915,11 @@ final class RetroLibrary {
         byte[] extracted=null;
         String extractedExt="";
         int bestScore=Integer.MIN_VALUE;
+        int entryCount=0;
         try(java.util.zip.ZipInputStream zis=new java.util.zip.ZipInputStream(new java.io.BufferedInputStream(source,16384))){
             java.util.zip.ZipEntry entry;
             while((entry=zis.getNextEntry())!=null){
+                if(++entryCount>256)throw new IOException("Zip archive contains too many entries");
                 if(entry.isDirectory())continue;
                 String entryName=entry.getName();
                 String entryExt=entryName==null?"":RetroGamePolicy.extension(entryName);

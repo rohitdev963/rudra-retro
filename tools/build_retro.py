@@ -203,7 +203,7 @@ def main():
     run([zipalign, '-f', '-p', '4', unsigned, aligned])
 
     if args.unsigned:
-        out_apk = out_dir / 'Rudra-Retro-1.0.0-unsigned.apk'
+        out_apk = out_dir / 'Rudra-Retro-1.0.1-unsigned.apk'
         shutil.copy2(aligned, out_apk)
         run([zipalign, '-c', '-p', '4', out_apk])
         print(f'BUILT_UNSIGNED_OK: {out_apk} ({out_apk.stat().st_size:,} bytes)')
@@ -220,7 +220,7 @@ def main():
         ks = ROOT / 'signing' / 'rudra-retro-debug.keystore'
         ensure_debug_keystore(jdk, ks, alias, password)
 
-    out_apk = out_dir / 'Rudra-Retro-1.0.0-release.apk'
+    out_apk = out_dir / 'Rudra-Retro-1.0.1-release.apk'
     env['RUDRA_KS_PASS'] = password
     run([
         java, '-jar', apksigner_jar, 'sign', '--ks', ks,
