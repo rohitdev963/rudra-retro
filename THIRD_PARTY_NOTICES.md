@@ -25,5 +25,12 @@ The signed release APK bundles precompiled `arm64-v8a` and `armeabi-v7a` libretr
 - **Genesis Plus GX (`libgenesis_plus_gx.so`)** — Non-commercial / Genesis Plus GX License (`libretro/Genesis-Plus-GX`)
 - **FinalBurn Neo (`libfbneo_libretro.so`)** — Non-commercial / FBNeo License (`libretro/FBNeo`)
 - **FB Alpha 2012 (`libfbalpha2012_libretro.so`)** — Non-commercial / FBA License (`libretro/fbalpha2012`)
+- **Mupen64Plus-Next GLES3 (`libmupen64plus_next_gles3.so`)** — GPL-2.0 (`libretro/mupen64plus-libretro-nx`)
+- **melonDS (`libmelonds.so`)** — GPL-3.0 (`melonDS-emu/melonDS` / `libretro/melonDS`)
+- **PPSSPP (`libppsspp.so`)** — GPL-2.0 (`hrydgard/ppsspp`)
+- **Flycast (`libflycast.so`)** — GPL-2.0 (`flyinghead/flycast`)
+- **YabaSanshiro (`libyabasanshiro.so`)** — GPL-2.0 (`devmiyax/yabause`)
+- **Dolphin (`libdolphin.so`)** — GPL-2.0 (`dolphin-emu/dolphin`)
+- **Play! (`libplay.so`)** — BSD-2-Clause (`jpd002/Play-`) — experimental PS2 core
 
 > No commercial ROMs, BIOS files, or copyrighted game assets are included in this repository or in any release APK. Users supply their own legally owned files.

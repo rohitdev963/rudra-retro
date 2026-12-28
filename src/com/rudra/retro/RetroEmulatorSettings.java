@@ -37,7 +37,8 @@ final class RetroEmulatorSettings {
     }
 
     static final String[] CORE_PLATFORMS = {
-            "PlayStation", "NES", "SNES", "GBA", "Genesis", "CPS1"
+            "PlayStation", "NES", "SNES", "GBA", "Genesis", "CPS1",
+            "N64", "NDS", "PSP", "Dreamcast", "Saturn", "GameCube", "PS2"
     };
 
     static final String[] VIDEO_PRESET_LABELS = {
@@ -122,11 +123,69 @@ final class RetroEmulatorSettings {
                     new String[]{"48000", "44100"}, new String[]{"48 kHz", "44.1 kHz"})
     };
 
+    private static final Option[] N64 = {
+            new Option("mupen64plus-rdp-plugin", "RDP renderer", "GLideN64 offers the best balance of speed and visual accuracy on Android GLES3.", "gliden64",
+                    new String[]{"gliden64", "angrylion"}, new String[]{"GLideN64 · fast", "Angrylion · accurate"}),
+            new Option("mupen64plus-cpucore", "CPU core", "Dynamic recompiler delivers much faster gameplay.", "dynamic_recompiler",
+                    new String[]{"dynamic_recompiler", "cached_interpreter", "pure_interpreter"}, new String[]{"Dynarec · fast", "Cached", "Interpreter"}),
+            new Option("mupen64plus-43screensize", "Internal resolution", "320×240 is fastest; 640×480 sharpens 3D polygons.", "320x240",
+                    new String[]{"320x240", "640x480", "960x720"}, new String[]{"1× (320×240)", "2× (640×480)", "3× (960×720)"})
+    };
+
+    private static final Option[] NDS = {
+            new Option("melonds_screen_layout", "Screen layout", "Pick top/bottom stacked or side-by-side layout for dual DS displays.", "Top/Bottom",
+                    new String[]{"Top/Bottom", "Left/Right", "Top Only", "Bottom Only"}, new String[]{"Top / Bottom", "Side by Side", "Top Only", "Bottom Only"}),
+            new Option("melonds_jit_enable", "CPU JIT", "Enables dynamic recompilation for smooth Nintendo DS speed.", "enabled",
+                    new String[]{"enabled", "disabled"}, new String[]{"On · fast", "Off · accurate"})
+    };
+
+    private static final Option[] PSP = {
+            new Option("ppsspp_cpu_core", "CPU core", "JIT is strongly recommended for full-speed PSP playback.", "JIT",
+                    new String[]{"JIT", "Interpreter"}, new String[]{"JIT · fast", "Interpreter"}),
+            new Option("ppsspp_internal_resolution", "Internal resolution", "480×272 is native fast; 960×544 gives sharp 2× HD.", "480x272",
+                    new String[]{"480x272", "960x544", "1440x816"}, new String[]{"1× Native", "2× HD", "3× FHD"}),
+            new Option("ppsspp_auto_frameskip", "Auto frameskip", "Helps demanding 3D titles keep smooth audio.", "disabled",
+                    new String[]{"disabled", "enabled"}, new String[]{"Off", "On"})
+    };
+
+    private static final Option[] DREAMCAST = {
+            new Option("reicast_internal_resolution", "Internal resolution", "640×480 is native Dreamcast resolution.", "640x480",
+                    new String[]{"640x480", "1280x960"}, new String[]{"1× (640×480)", "2× (1280×960)"}),
+            new Option("reicast_alpha_sorting", "Alpha sorting", "Per-strip is fastest on mobile GPUs.", "per-strip (fast, least accurate)",
+                    new String[]{"per-strip (fast, least accurate)", "per-triangle (normal)"}, new String[]{"Fast · per-strip", "Normal · per-triangle"})
+    };
+
+    private static final Option[] SATURN = {
+            new Option("yabasanshiro_resolution_mode", "Resolution", "Original keeps best Saturn compatibility and speed.", "original",
+                    new String[]{"original", "2x"}, new String[]{"1× Original", "2× HD"}),
+            new Option("yabasanshiro_frameskip", "Frameskip", "Auto skips frames only on heavy 3D scenes.", "enabled",
+                    new String[]{"enabled", "disabled"}, new String[]{"On · smooth", "Off"})
+    };
+
+    private static final Option[] DOLPHIN = {
+            new Option("dolphin_efb_scale", "Internal resolution", "1× native is recommended for smooth mobile speed.", "x1 (640 x 528)",
+                    new String[]{"x1 (640 x 528)", "x2 (1280 x 1056)"}, new String[]{"1× Native", "2× HD"}),
+            new Option("dolphin_cpu_core", "CPU core", "JIT64/ARM64 JIT delivers best Dolphin speed.", "JIT64",
+                    new String[]{"JIT64", "CachedInterpreter"}, new String[]{"JIT · fast", "Cached"})
+    };
+
+    private static final Option[] PS2 = {
+            new Option("play_res_factor", "Resolution factor", "1× native gives best speed on Play! PS2 core.", "1x",
+                    new String[]{"1x", "2x"}, new String[]{"1× Native", "2× HD"})
+    };
+
     static String platformDisplayName(String platform) {
         if ("GBA".equals(platform) || "GB".equals(platform) || "GBC".equals(platform)) return "Game Boy / GBA (mGBA)";
         if (RetroEmulators.isSegaPlatform(platform)) return "Sega Genesis / CD / SMS / GG / SG-1000";
         if (RetroEmulators.isArcadePlatform(platform)) return "Arcade / Neo Geo / CPS1–3 (FBNeo)";
         if ("PlayStation".equals(platform)) return "PlayStation (PS1)";
+        if ("N64".equals(platform)) return "Nintendo 64 (Mupen64Plus-Next)";
+        if ("NDS".equals(platform)) return "Nintendo DS (melonDS)";
+        if ("PSP".equals(platform)) return "PlayStation Portable (PPSSPP)";
+        if ("Dreamcast".equals(platform)) return "Sega Dreamcast (Flycast)";
+        if ("Saturn".equals(platform)) return "Sega Saturn (YabaSanshiro)";
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return "GameCube / Wii (Dolphin)";
+        if ("PS2".equals(platform)) return "PlayStation 2 (Play! · Experimental)";
         return platform;
     }
 
@@ -137,6 +196,13 @@ final class RetroEmulatorSettings {
         if ("GBA".equals(platform) || "GB".equals(platform) || "GBC".equals(platform)) return MGBA.clone();
         if (RetroEmulators.isSegaPlatform(platform)) return GENESIS.clone();
         if (RetroEmulators.isArcadePlatform(platform)) return FBNEO.clone();
+        if ("N64".equals(platform)) return N64.clone();
+        if ("NDS".equals(platform)) return NDS.clone();
+        if ("PSP".equals(platform)) return PSP.clone();
+        if ("Dreamcast".equals(platform)) return DREAMCAST.clone();
+        if ("Saturn".equals(platform)) return SATURN.clone();
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return DOLPHIN.clone();
+        if ("PS2".equals(platform)) return PS2.clone();
         return new Option[0];
     }
 
@@ -199,6 +265,13 @@ final class RetroEmulatorSettings {
         if (RetroEmulators.isSegaPlatform(platform)) return "genesis.";
         if (RetroEmulators.isArcadePlatform(platform)) return "fbneo.";
         if ("SNES".equals(platform)) return "snes.";
+        if ("N64".equals(platform)) return "n64.";
+        if ("NDS".equals(platform)) return "nds.";
+        if ("PSP".equals(platform)) return "psp.";
+        if ("Dreamcast".equals(platform)) return "dc.";
+        if ("Saturn".equals(platform)) return "saturn.";
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return "dolphin.";
+        if ("PS2".equals(platform)) return "ps2.";
         return "platform." + platform + ".";
     }
 
@@ -305,6 +378,20 @@ final class RetroEmulatorSettings {
         if ("GBC".equals(platform)) return "gbc_bios.bin (optional boot logo)";
         if (RetroEmulators.isSegaPlatform(platform))
             return "Optional Sega BIOS files (bios_CD_U.bin / bios_CD_E.bin / bios_CD_J.bin, bios_U.sms, etc.)";
+        if ("Dreamcast".equals(platform))
+            return "Optional dc_boot.bin & dc_flash.bin inside files/retro-system/dc/ (Flycast HLE works for many games)";
+        if ("Saturn".equals(platform))
+            return "Optional saturn_bios.bin inside files/retro-system/ (YabaSanshiro has built-in HLE BIOS)";
+        if ("NDS".equals(platform))
+            return "Optional bios7.bin, bios9.bin & firmware.bin inside files/retro-system/ (melonDS built-in BIOS works)";
+        if ("PSP".equals(platform))
+            return "No BIOS needed (PPSSPP includes HLE firmware)";
+        if ("N64".equals(platform))
+            return "No BIOS needed (Mupen64Plus-Next runs .z64 / .n64 / .v64 directly)";
+        if ("GameCube".equals(platform) || "Wii".equals(platform))
+            return "No BIOS needed (Dolphin runs .rvz / .gcz / .wbfs / .iso directly)";
+        if ("PS2".equals(platform))
+            return "No BIOS needed (Play! uses HLE BIOS; compatibility & speed vary by device)";
         if (RetroEmulators.isArcadePlatform(platform))
             return "neogeo.zip / parent BIOS archives (placed in system folder, system/fbneo/, or ROM folder)";
         return "Optional emulator BIOS / firmware file";

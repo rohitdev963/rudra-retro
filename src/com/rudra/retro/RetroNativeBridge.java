@@ -18,6 +18,7 @@ final class RetroNativeBridge {
     static native byte[] nativeReadSystemRam(int maxBytes);
     static native int nativeRunFrame(int playerOne, int playerTwo, android.graphics.Bitmap frame);
     static native void nativeSetAnalog(int port, int leftX, int leftY, int rightX, int rightY);
+    static native void nativeSetPointer(boolean pressed, int x, int y);
     static native int nativeReadAudio(short[] samples);
     static native byte[] nativeSaveState();
     static native boolean nativeLoadState(byte[] state);

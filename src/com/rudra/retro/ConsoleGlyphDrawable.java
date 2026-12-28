@@ -30,6 +30,10 @@ final class ConsoleGlyphDrawable extends Drawable {
     private static final int KIND_PS1 = 10;
     private static final int KIND_PSP = 11;
     private static final int KIND_N64 = 12;
+    private static final int KIND_NDS = 16;
+    private static final int KIND_DC = 17;
+    private static final int KIND_GC = 18;
+    private static final int KIND_PS2 = 19;
     private static final int KIND_FAV = 13;
     private static final int KIND_RECENT = 14;
     private static final int KIND_SORT = 15;
@@ -73,8 +77,16 @@ final class ConsoleGlyphDrawable extends Drawable {
             k = KIND_ARCADE;
         } else if (key.contains("psp")) {
             k = KIND_PSP;
+        } else if (key.contains("ps2") || key.contains("playstation 2")) {
+            k = KIND_PS2;
         } else if (key.contains("ps1") || key.contains("psx") || key.contains("playstation")) {
             k = KIND_PS1;
+        } else if (key.contains("nds") || key.equals("ds") || key.contains("nintendo ds")) {
+            k = KIND_NDS;
+        } else if (key.contains("dreamcast") || key.equals("dc") || key.contains("saturn")) {
+            k = KIND_DC;
+        } else if (key.contains("gamecube") || key.contains("wii") || key.equals("gc")) {
+            k = KIND_GC;
         } else if (key.contains("n64") || key.contains("nintendo 64")) {
             k = KIND_N64;
         } else if (key.contains("fav")) {
@@ -359,6 +371,51 @@ final class ConsoleGlyphDrawable extends Drawable {
                 // Left D-pad & right C-buttons cluster
                 canvas.drawCircle(ox + 6.2f * u, oy + 10.4f * u, 1.15f * u, cut);
                 canvas.drawCircle(ox + 17.8f * u, oy + 10.0f * u, 1.0f * u, cut);
+                break;
+            }
+            case KIND_NDS: {
+                // Iconic clamshell Nintendo DS dual-screen silhouette
+                r.set(ox + 4.5f * u, oy + 2.6f * u, ox + 19.5f * u, oy + 10.8f * u);
+                canvas.drawRoundRect(r, 1.8f * u, 1.8f * u, fill);
+                r.set(ox + 7.0f * u, oy + 4.0f * u, ox + 17.0f * u, oy + 9.4f * u);
+                canvas.drawRoundRect(r, 0.8f * u, 0.8f * u, cut);
+                // Hinge bar
+                r.set(ox + 4.2f * u, oy + 11.4f * u, ox + 19.8f * u, oy + 12.6f * u);
+                canvas.drawRoundRect(r, 0.6f * u, 0.6f * u, fill);
+                // Bottom deck + touchscreen
+                r.set(ox + 4.5f * u, oy + 13.2f * u, ox + 19.5f * u, oy + 21.4f * u);
+                canvas.drawRoundRect(r, 1.8f * u, 1.8f * u, fill);
+                r.set(ox + 7.5f * u, oy + 14.4f * u, ox + 16.5f * u, oy + 20.1f * u);
+                canvas.drawRoundRect(r, 0.7f * u, 0.7f * u, cut);
+                break;
+            }
+            case KIND_DC: {
+                // Sega Dreamcast / Saturn disc console spiral swirl
+                r.set(ox + 2.4f * u, oy + 5.6f * u, ox + 21.6f * u, oy + 18.6f * u);
+                canvas.drawRoundRect(r, 3.0f * u, 3.0f * u, fill);
+                stroke.setColor(bg);
+                stroke.setStrokeWidth(1.4f * u);
+                canvas.drawCircle(ox + 12.0f * u, oy + 11.6f * u, 4.6f * u, stroke);
+                canvas.drawCircle(ox + 12.0f * u, oy + 11.6f * u, 1.5f * u, cut);
+                break;
+            }
+            case KIND_GC: {
+                // Iconic GameCube rounded square cube with top disc lid
+                r.set(ox + 4.2f * u, oy + 4.2f * u, ox + 19.8f * u, oy + 19.8f * u);
+                canvas.drawRoundRect(r, 2.4f * u, 2.4f * u, fill);
+                stroke.setColor(bg);
+                stroke.setStrokeWidth(1.3f * u);
+                canvas.drawCircle(ox + 12.0f * u, oy + 10.6f * u, 4.4f * u, stroke);
+                canvas.drawRect(ox + 6.4f * u, oy + 16.4f * u, ox + 17.6f * u, oy + 18.0f * u, cut);
+                break;
+            }
+            case KIND_PS2: {
+                // Iconic tall ribbed PS2 tower silhouette
+                r.set(ox + 6.2f * u, oy + 2.4f * u, ox + 17.8f * u, oy + 21.6f * u);
+                canvas.drawRoundRect(r, 1.6f * u, 1.6f * u, fill);
+                canvas.drawRect(ox + 11.6f * u, oy + 2.4f * u, ox + 12.7f * u, oy + 21.6f * u, cut);
+                canvas.drawRect(ox + 7.6f * u, oy + 5.2f * u, ox + 10.2f * u, oy + 13.0f * u, cut);
+                canvas.drawRect(ox + 14.0f * u, oy + 4.4f * u, ox + 16.2f * u, oy + 6.4f * u, cut);
                 break;
             }
             case KIND_FAV: {

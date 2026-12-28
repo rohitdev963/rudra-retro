@@ -54,6 +54,7 @@ final class RetroGameView extends View {
     private volatile int rotation;
     private volatile int backdropColor = Color.BLACK;
     private volatile int bezelSeamColor;
+    private volatile int portraitTopInsetPx;
     private final float density;
     private volatile String platform = "";
     private volatile String platformUpper = "RETRO";
@@ -221,6 +222,15 @@ final class RetroGameView extends View {
         postInvalidateOnAnimation();
     }
 
+    void setPortraitTopInset(int topPx) {
+        portraitTopInsetPx = Math.max(0, topPx);
+        postInvalidate();
+    }
+
+    void copyDestinationRect(RectF out) {
+        out.set(destination);
+    }
+
     void setBackdropColor(int color) {
         if (backdropColor == color) return;
         backdropColor = color;
@@ -377,8 +387,20 @@ final class RetroGameView extends View {
         }
         int rot = rotation;
         boolean oddRot = (rot == 1 || rot == 3);
-        if (fillScreen) {
+        boolean isPortrait = getHeight() > getWidth();
+        if (fillScreen && !isPortrait) {
             destination.set(0, 0, getWidth(), getHeight());
+        } else if (isPortrait) {
+            float aspect = targetAspect > 0f ? targetAspect : (4f / 3f);
+            if (oddRot && aspect > 1f) aspect = 1f / aspect;
+            float maxH = Math.max(density * 140f, (getHeight() - portraitTopInsetPx) * 0.56f);
+            float width = getWidth();
+            float height = width / aspect;
+            if (height > maxH) { height = maxH; width = height * aspect; }
+            float left = (getWidth() - width) * 0.5f;
+            float top = portraitTopInsetPx + density * 42f;
+            if (top + height > getHeight() * 0.62f) top = Math.max(portraitTopInsetPx, getHeight() * 0.62f - height);
+            destination.set(left, top, left + width, top + height);
         } else {
             float aspect = targetAspect > 0f ? targetAspect : (4f / 3f);
             if (oddRot && aspect > 1f) aspect = 1f / aspect;

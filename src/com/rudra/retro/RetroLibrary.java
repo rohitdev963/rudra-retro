@@ -549,12 +549,16 @@ final class RetroLibrary {
                 }else if("cue".equals(ext)){
                     List<String> cachedRefs=cueRefsCache.get(uri);
                     platform=detectCuePlatform(resolver,cachedRefs!=null?cachedRefs:cueReferencedFiles(resolver,Uri.parse(uri)),dirFiles,name,parentRel);
-                }else if("chd".equals(ext)){
+                }else if("chd".equals(ext)||"iso".equals(ext)){
                     String hit=probeDiscHeader(resolver,Uri.parse(uri));
                     if(hit!=null)platform=hit;
-                    else if(RetroGamePolicy.hasSegaCdHint(name,parentRel))platform="Sega CD";
-                }else if("m3u".equals(ext)&&RetroGamePolicy.hasSegaCdHint(name,parentRel)){
-                    platform="Sega CD";
+                    else{
+                        String hint=RetroGamePolicy.discPlatformHint(name,parentRel);
+                        if(hint!=null)platform=hint;
+                    }
+                }else if("m3u".equals(ext)){
+                    String hint=RetroGamePolicy.discPlatformHint(name,parentRel);
+                    if(hint!=null)platform=hint;
                 }
                 if("PlayStation".equals(platform)&&isUnsupportedDiscFolder(parentRel))continue;
                 if(!RetroEmulators.supports(app,platform))continue;
@@ -646,19 +650,23 @@ final class RetroLibrary {
     }
     private static String probeDiscHeaderBytes(byte[] buf,int read){
         if(read<=0)return null;
+        if(read>=0x20){
+            if((buf[0x18]&0xFF)==0x5D&&(buf[0x19]&0xFF)==0x1C&&(buf[0x1A]&0xFF)==0x9E&&(buf[0x1B]&0xFF)==0xA3)return "Wii";
+            if((buf[0x1C]&0xFF)==0xC2&&(buf[0x1D]&0xFF)==0x33&&(buf[0x1E]&0xFF)==0x9F&&(buf[0x1F]&0xFF)==0x3D)return "GameCube";
+        }
         String text=new String(buf,0,read,java.nio.charset.StandardCharsets.ISO_8859_1);
         if(text.contains("SEGADISCSYSTEM")||text.contains("SEGABOOTDISC")||text.contains("SEGA MEGA-CD"))return "Sega CD";
         if(text.contains("SEGA SEGAKATANA"))return "Dreamcast";
         if(text.contains("SEGA SEGASATURN"))return "Saturn";
+        if(text.contains("PSP GAME")||text.contains("UMD_DATA"))return "PSP";
+        if(text.contains("BOOT2")&&text.contains("cdrom0"))return "PS2";
         if(text.contains("PLAYSTATION")||text.contains("BOOT = cdrom"))return "PlayStation";
         return null;
     }
     private static boolean isUnsupportedDiscFolder(String parentRel){
         if(parentRel==null||parentRel.isEmpty())return false;
         for(String seg:parentRel.toLowerCase(Locale.ROOT).split("/")){
-            if(seg.equals("dreamcast")||seg.equals("saturn")||seg.equals("sega saturn")
-                    ||seg.equals("gamecube")||seg.equals("ps2")||seg.equals("playstation 2")
-                    ||seg.equals("3do")||seg.equals("jaguar")||seg.equals("atari jaguar")
+            if(seg.equals("3do")||seg.equals("jaguar")||seg.equals("atari jaguar")
                     ||seg.equals("pc-fx")||seg.equals("pcfx"))return true;
         }
         return false;
@@ -689,7 +697,8 @@ final class RetroLibrary {
                 if(hit!=null)return hit;
             }
         }
-        if(RetroGamePolicy.hasSegaCdHint(cueName,parentRel))return "Sega CD";
+        String hint=RetroGamePolicy.discPlatformHint(cueName,parentRel);
+        if(hint!=null)return hint;
         return "PlayStation";
     }
     private static String probeBinPlatform(ContentResolver resolver,Uri uri){

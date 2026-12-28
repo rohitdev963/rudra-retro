@@ -35,6 +35,14 @@ final class RetroArtworkPolicy {
         if("Game Gear".equals(platform))return "Sega - Game Gear";
         if("Sega CD".equals(platform))return "Sega - Mega-CD - Sega CD";
         if("SG-1000".equals(platform))return "Sega - SG-1000";
+        if("N64".equals(platform))return "Nintendo - Nintendo 64";
+        if("NDS".equals(platform))return "Nintendo - Nintendo DS";
+        if("PSP".equals(platform))return "Sony - PlayStation Portable";
+        if("Dreamcast".equals(platform))return "Sega - Dreamcast";
+        if("Saturn".equals(platform))return "Sega - Saturn";
+        if("GameCube".equals(platform))return "Nintendo - GameCube";
+        if("Wii".equals(platform))return "Nintendo - Wii";
+        if("PS2".equals(platform))return "Sony - PlayStation 2";
         if(RetroEmulators.isArcadePlatform(platform))return "FBNeo - Arcade Games";
         return null;
     }
@@ -60,7 +68,7 @@ final class RetroArtworkPolicy {
         String releaseClean=withoutReleaseTags(original);
         if(!releaseClean.equals(original))addOnlineName(names,releaseClean);
         String clean=releaseClean;
-        if("PlayStation".equals(platform)||"Sega CD".equals(platform)){
+        if(RetroEmulators.isDiscPlatform(platform)){
             String withoutTrack=withoutDiscTrack(releaseClean);
             if(!withoutTrack.equals(releaseClean))addOnlineName(names,withoutTrack);
             clean=withoutDiscTrack(withoutReleaseTags(withoutTrack));

@@ -4,17 +4,23 @@ import java.util.Locale;
 
 /** File classification is discovery, not a claim of emulator compatibility. */
 final class RetroGamePolicy {
-    static final int MAX_GAMES=5000, MAX_DOCUMENTS=25000, MAX_ROM_BYTES=64*1024*1024;
+    static final int MAX_GAMES=5000, MAX_DOCUMENTS=25000, MAX_ROM_BYTES=128*1024*1024;
     static String extension(String name){if(name==null)return "";int at=name.lastIndexOf('.');return at<0?"":name.substring(at+1).toLowerCase(Locale.ROOT);}
     static String platform(String name){
         String type=extension(name);
         switch(type){
             case "nes":case "unf":case "unif":case "fds":return "NES";
-            case "chd":case "bin":case "cue":case "m3u":return "PlayStation";
+            case "chd":case "bin":case "cue":case "m3u":case "iso":return "PlayStation";
             case "sfc":case "smc":case "fig":case "swc":return "SNES";
             case "gba":return "GBA";
             case "gb":return "GB";
             case "gbc":return "GBC";
+            case "n64":case "z64":case "v64":return "N64";
+            case "nds":case "dsi":return "NDS";
+            case "cso":case "pbp":return "PSP";
+            case "cdi":case "gdi":return "Dreamcast";
+            case "rvz":case "gcz":case "gcm":return "GameCube";
+            case "wbfs":return "Wii";
             case "md":case "gen":case "smd":return "Genesis";
             case "sms":return "Master System";
             case "sg":return "SG-1000";
@@ -82,9 +88,15 @@ final class RetroGamePolicy {
         if("zip".equals(ext))return RetroEmulators.isArcadePlatform(platform)
                 ||"SNES".equals(platform)||"NES".equals(platform)||"GBA".equals(platform)
                 ||"GB".equals(platform)||"GBC".equals(platform)||"Genesis".equals(platform)
-                ||"Master System".equals(platform)||"Game Gear".equals(platform)||"SG-1000".equals(platform);
-        if("bin".equals(ext))return "PlayStation".equals(platform)||"Sega CD".equals(platform)||"Genesis".equals(platform);
-        if("cue".equals(ext)||"chd".equals(ext)||"m3u".equals(ext))return "PlayStation".equals(platform)||"Sega CD".equals(platform);
+                ||"Master System".equals(platform)||"Game Gear".equals(platform)||"SG-1000".equals(platform)
+                ||"N64".equals(platform)||"NDS".equals(platform);
+        if("bin".equals(ext))return "PlayStation".equals(platform)||"Sega CD".equals(platform)||"Genesis".equals(platform)||"Saturn".equals(platform);
+        if("cue".equals(ext)||"chd".equals(ext)||"m3u".equals(ext))return RetroEmulators.isDiscPlatform(platform);
+        if("iso".equals(ext))return RetroEmulators.isDiscPlatform(platform);
+        if("cso".equals(ext)||"pbp".equals(ext))return "PSP".equals(platform)||"PlayStation".equals(platform);
+        if("cdi".equals(ext)||"gdi".equals(ext))return "Dreamcast".equals(platform);
+        if("rvz".equals(ext)||"gcz".equals(ext)||"gcm".equals(ext))return "GameCube".equals(platform)||"Wii".equals(platform);
+        if("wbfs".equals(ext))return "Wii".equals(platform)||"GameCube".equals(platform);
         return platform.equals(platform(name));
     }
     static String title(String name){
@@ -269,6 +281,19 @@ final class RetroGamePolicy {
         return combined.contains("sega cd")||combined.contains("segacd")
                 ||combined.contains("mega-cd")||combined.contains("megacd")
                 ||combined.contains("mega cd");
+    }
+
+    /** Detects disc-based console hints from folder or file names for ambiguous .iso/.chd/.cue/.m3u images. */
+    static String discPlatformHint(String name,String parentRel){
+        if(hasSegaCdHint(name,parentRel))return "Sega CD";
+        String combined=((name==null?"":name)+" "+(parentRel==null?"":parentRel)).toLowerCase(Locale.ROOT);
+        if(combined.contains("/ps2/")||combined.contains(" ps2")||combined.startsWith("ps2")||combined.contains("playstation 2")||combined.contains("playstation2"))return "PS2";
+        if(combined.contains("/psp/")||combined.contains(" psp")||combined.startsWith("psp")||combined.contains("playstation portable"))return "PSP";
+        if(combined.contains("dreamcast")||combined.contains("/dc/"))return "Dreamcast";
+        if(combined.contains("saturn"))return "Saturn";
+        if(combined.contains("gamecube")||combined.contains("/gc/")||combined.contains("ngc"))return "GameCube";
+        if(combined.contains("/wii/")||combined.contains(" wii"))return "Wii";
+        return null;
     }
 
     private static boolean isIgnoredZipSidecar(String ext){

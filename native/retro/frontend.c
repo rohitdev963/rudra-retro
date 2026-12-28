@@ -86,6 +86,9 @@ static bool frame_updated;
 static enum retro_pixel_format pixel_format = RETRO_PIXEL_FORMAT_0RGB1555;
 static unsigned current_pads[2];
 static int16_t current_analog[2][4];
+static int16_t current_pointer_x;
+static int16_t current_pointer_y;
+static int16_t current_pointer_pressed;
 static bool playstation_core;
 static bool nes_core;
 static unsigned current_rotation;
@@ -899,6 +902,12 @@ static int16_t RETRO_CALLCONV input_state_callback(unsigned port, unsigned devic
     if (device == RETRO_DEVICE_ANALOG && index == RETRO_DEVICE_INDEX_ANALOG_RIGHT && id < 2) {
         return current_analog[port][2 + id];
     }
+    if (port == 0 && device == RETRO_DEVICE_POINTER) {
+        if (id == RETRO_DEVICE_ID_POINTER_X) return current_pointer_x;
+        if (id == RETRO_DEVICE_ID_POINTER_Y) return current_pointer_y;
+        if (id == RETRO_DEVICE_ID_POINTER_PRESSED) return current_pointer_pressed;
+        return 0;
+    }
     if (device != RETRO_DEVICE_JOYPAD) return 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK) {
         uint16_t mask = 0;
@@ -1356,6 +1365,19 @@ JNIEXPORT void JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeSetAnalog(
         if (vals[i] > 32767) vals[i] = 32767;
         current_analog[port][i] = (int16_t)vals[i];
     }
+}
+
+JNIEXPORT void JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeSetPointer(
+        JNIEnv *env, jclass clazz, jboolean pressed, jint x, jint y)
+{
+    (void)env; (void)clazz;
+    if (x < -32767) x = -32767;
+    if (x > 32767) x = 32767;
+    if (y < -32767) y = -32767;
+    if (y > 32767) y = 32767;
+    current_pointer_pressed = pressed ? 1 : 0;
+    current_pointer_x = (int16_t)x;
+    current_pointer_y = (int16_t)y;
 }
 
 JNIEXPORT void JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeReleaseHwContext(JNIEnv *env, jclass clazz)

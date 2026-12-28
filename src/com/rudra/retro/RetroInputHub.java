@@ -85,7 +85,7 @@ final class RetroInputHub {
     }
 
     static synchronized void setVirtualMask(int mask) {
-        int allowed = "PlayStation".equals(currentPlatform) ? 0x3fff
+        int allowed = hasTriggers() ? 0x3fff
                 : (extendedButtons() ? 0xfff : 0xff);
         int clean = playing ? (mask & allowed) : 0;
         long now = SystemClock.elapsedRealtime();
@@ -263,6 +263,14 @@ final class RetroInputHub {
 
     private static String systemSlug() {
         if ("PlayStation".equals(currentPlatform)) return "ps1";
+        if ("PS2".equals(currentPlatform)) return "ps2";
+        if ("PSP".equals(currentPlatform)) return "psp";
+        if ("N64".equals(currentPlatform)) return "n64";
+        if ("NDS".equals(currentPlatform)) return "nds";
+        if ("Dreamcast".equals(currentPlatform)) return "dc";
+        if ("Saturn".equals(currentPlatform)) return "saturn";
+        if ("GameCube".equals(currentPlatform)) return "gc";
+        if ("Wii".equals(currentPlatform)) return "wii";
         if ("SNES".equals(currentPlatform)) return "snes";
         if ("GBA".equals(currentPlatform)) return "gba";
         if ("GB".equals(currentPlatform)) return "gb";
@@ -273,9 +281,16 @@ final class RetroInputHub {
         if (RetroEmulators.isArcadePlatform(currentPlatform)) return "arcade";
         return "nes";
     }
+    private static boolean hasTriggers() {
+        return "PlayStation".equals(currentPlatform) || "PS2".equals(currentPlatform)
+                || "N64".equals(currentPlatform) || "Saturn".equals(currentPlatform)
+                || "GameCube".equals(currentPlatform) || "Wii".equals(currentPlatform)
+                || "Dreamcast".equals(currentPlatform);
+    }
     private static boolean extendedButtons() {
-        return "PlayStation".equals(currentPlatform) || "SNES".equals(currentPlatform)
-                || "GBA".equals(currentPlatform) || "Genesis".equals(currentPlatform) || "Sega CD".equals(currentPlatform)
+        return hasTriggers() || "PSP".equals(currentPlatform) || "NDS".equals(currentPlatform)
+                || "SNES".equals(currentPlatform) || "GBA".equals(currentPlatform)
+                || "Genesis".equals(currentPlatform) || "Sega CD".equals(currentPlatform)
                 || RetroEmulators.isArcadePlatform(currentPlatform);
     }
     static boolean active() { return playing; }

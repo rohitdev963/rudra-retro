@@ -849,7 +849,7 @@ final class PhoneCompanionServer implements Runnable {
                 respond(output, 400, "Bad request", "application/json", "{\"error\":\"send a non-empty ROM file\"}"); return;
             }
             if (length > RetroGamePolicy.MAX_ROM_BYTES) {
-                respond(output, 413, "ROM too large", "application/json", "{\"error\":\"send a ROM up to 64 MB\"}"); return;
+                respond(output, 413, "ROM too large", "application/json", "{\"error\":\"send a ROM up to 128 MB\"}"); return;
             }
             String fileName = decodeUploadFileName(headers.get("x-file-name"));
             if (fileName == null || fileName.trim().isEmpty()) {

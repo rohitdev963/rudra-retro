@@ -11,6 +11,18 @@ final class RetroEmulators {
         return "Genesis".equals(platform)||"Master System".equals(platform)
                 ||"Game Gear".equals(platform)||"Sega CD".equals(platform)||"SG-1000".equals(platform);
     }
+    static boolean isDiscPlatform(String platform){
+        return "PlayStation".equals(platform)||"Sega CD".equals(platform)
+                ||"PSP".equals(platform)||"Dreamcast".equals(platform)
+                ||"Saturn".equals(platform)||"GameCube".equals(platform)
+                ||"Wii".equals(platform)||"PS2".equals(platform);
+    }
+    static boolean isStreamedPlatform(String platform){
+        return isDiscPlatform(platform)||"NDS".equals(platform);
+    }
+    static boolean isNintendo3dPlatform(String platform){
+        return "N64".equals(platform)||"GameCube".equals(platform)||"Wii".equals(platform);
+    }
     static String coreLibrary(String platform){
         if("NES".equals(platform))return "libretro.so";
         if("PlayStation".equals(platform))return "libpcsx_rearmed.so";
@@ -18,6 +30,13 @@ final class RetroEmulators {
         if("GBA".equals(platform)||"GB".equals(platform)||"GBC".equals(platform))return "libmgba.so";
         if(isSegaPlatform(platform))return "libgenesis_plus_gx.so";
         if(isArcadePlatform(platform))return "libfbneo_libretro.so";
+        if("N64".equals(platform))return "libmupen64plus_next_gles3.so";
+        if("NDS".equals(platform))return "libmelonds.so";
+        if("PSP".equals(platform))return "libppsspp.so";
+        if("Dreamcast".equals(platform))return "libflycast.so";
+        if("Saturn".equals(platform))return "libyabasanshiro.so";
+        if("GameCube".equals(platform)||"Wii".equals(platform))return "libdolphin.so";
+        if("PS2".equals(platform))return "libplay.so";
         return null;
     }
     private static final java.util.concurrent.ConcurrentHashMap<String,Boolean> SUPPORT_CACHE=new java.util.concurrent.ConcurrentHashMap<>();

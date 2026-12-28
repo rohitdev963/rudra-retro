@@ -30,6 +30,7 @@ public final class RetroMainActivity extends Activity {
     private RetroStationUI retro;
     private boolean libraryAutoOpened;
     private TextView statusLine;
+    private XmbSilkWaveView silkBackdrop;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -67,6 +68,10 @@ public final class RetroMainActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0D0D0F);
+        XmbSilkWaveView silk = new XmbSilkWaveView(this, true);
+        silk.setAccentColor(0xFF48F0C8);
+        silkBackdrop = silk;
+        root.addView(silk, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
@@ -89,7 +94,8 @@ public final class RetroMainActivity extends Activity {
         LinearLayout stack = new LinearLayout(this);
         stack.setOrientation(LinearLayout.VERTICAL);
         TextView eyebrow = new TextView(this);
-        eyebrow.setText("●  RETRO TV");
+        boolean isTv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        eyebrow.setText(isTv ? "●  RETRO TV" : "●  RETRO");
         eyebrow.setTextColor(0xFF48F0C8);
         eyebrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         eyebrow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
@@ -152,7 +158,7 @@ public final class RetroMainActivity extends Activity {
         center.addView(buttonScroller, new LinearLayout.LayoutParams(-1, -2));
 
         TextView foot = new TextView(this);
-        foot.setText("BYO ROMs · NES · SNES · GB/GBC/GBA · Genesis/SMS/GG · Arcade · PlayStation");
+        foot.setText("BYO ROMs · NES · SNES · N64 · NDS · GB/GBA · Genesis · Saturn · DC · Arcade · PS1/PS2 · PSP · GC/Wii");
         foot.setTextColor(0x70B4C8DE);
         foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         foot.setGravity(Gravity.CENTER);
@@ -161,6 +167,8 @@ public final class RetroMainActivity extends Activity {
         center.addView(foot, fp);
 
         root.addView(center, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        final int basePadH = Math.round(32 * d);
+        final int basePadV = Math.round(28 * d);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 28 && insets != null) {
                 android.view.DisplayCutout cutout = insets.getDisplayCutout();
@@ -168,12 +176,12 @@ public final class RetroMainActivity extends Activity {
                 int t = cutout != null ? cutout.getSafeInsetTop() : 0;
                 int r = cutout != null ? cutout.getSafeInsetRight() : 0;
                 int b = cutout != null ? cutout.getSafeInsetBottom() : 0;
-                v.setPadding(l, t, r, b);
+                center.setPadding(basePadH + l, basePadV + t, basePadH + r, basePadV + b);
             }
             return insets;
         });
         if (Build.VERSION.SDK_INT >= 20) root.requestApplyInsets();
-        openBtn.requestFocus();
+        if (isTv) openBtn.requestFocus();
         return root;
     }
 
@@ -225,8 +233,9 @@ public final class RetroMainActivity extends Activity {
     private void updateStatus() {
         if (statusLine == null || retro == null) return;
         String last = retro.lastPlayedTitle();
+        statusLine.setVisibility(View.VISIBLE);
         if (last != null && !last.isEmpty()) {
-            statusLine.setText("Last played  ·  " + last);
+            statusLine.setText("Last played  ·  " + RetroStationUI.cleanDisplayTitle(last));
         } else {
             statusLine.setText("No games bundled · Add your ROM folder or upload via QR Gamepad");
         }
@@ -234,6 +243,7 @@ public final class RetroMainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (silkBackdrop != null) silkBackdrop.setPaused(false);
         if (retro != null) retro.resume();
         updateStatus();
         if (!libraryAutoOpened) {
@@ -245,6 +255,7 @@ public final class RetroMainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (silkBackdrop != null) silkBackdrop.setPaused(true);
         if (retro != null) retro.pause();
         super.onPause();
     }
@@ -262,6 +273,10 @@ public final class RetroMainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (silkBackdrop != null) {
+            silkBackdrop.setPaused(true);
+            silkBackdrop = null;
+        }
         if (retro != null) {
             retro.close();
             retro = null;

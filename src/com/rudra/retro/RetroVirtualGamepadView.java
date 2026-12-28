@@ -2,17 +2,26 @@ package com.rudra.retro;
 
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
+import android.view.SoundEffectConstants;
 import android.view.View;
 import android.view.animation.PathInterpolator;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Delta / Analogue Pocket-inspired matte physical multi-touch gamepad overlay for landscape mobile play.
@@ -24,7 +33,31 @@ final class RetroVirtualGamepadView extends View {
         void onPadMaskChanged(int mask);
         void onMenuRequested();
         void onControlsVisibilityChanged(boolean visible);
+        default void onEditModeDone() { }
+        default void onAnalogChanged(int ax, int ay) { }
+        default void onQuickSaveRequested() { }
+        default void onToggleFastForwardRequested() { }
     }
+
+    static final int SKIN_DARK = 0;
+    static final int SKIN_SNES = 1;
+    static final int SKIN_PURPLE = 2;
+    static final String[] SKIN_LABELS = {"Matte Dark", "SNES Classic", "Atomic Purple"};
+    static final String[] HAPTIC_LABELS = {"Off", "Light", "Medium", "Strong"};
+
+    private static final String PREFS_PAD = "detox_retro_gamepad";
+    private static final int GROUP_NONE = -1;
+    private static final int GROUP_DPAD = 0;
+    private static final int GROUP_FACE = 1;
+    private static final int GROUP_L1 = 2;
+    private static final int GROUP_R1 = 3;
+    private static final int GROUP_L2 = 4;
+    private static final int GROUP_R2 = 5;
+    private static final int GROUP_SELECT = 6;
+    private static final int GROUP_START = 7;
+    private static final int GROUP_COUNT = 8;
+    private static final String[] GROUP_KEYS = {"dpad", "face", "l1", "r1", "l2", "r2", "select", "start"};
+    private static final float[] ALPHA_STEPS = {1.0f, 0.78f, 0.55f, 0.38f};
 
     // Exact bit indices from native/retro/frontend.c map_joypad_bit()
     private static final int BIT_SELECT = 2;
@@ -104,6 +137,22 @@ final class RetroVirtualGamepadView extends View {
     private final RectF rectStart = new RectF(), hitStart = new RectF();
     private final RectF rectToggle = new RectF(), hitToggle = new RectF();
     private final RectF rectMenu = new RectF(), hitMenu = new RectF();
+    private final RectF rectQs = new RectF(), hitQs = new RectF();
+    private final RectF rectFf = new RectF(), hitFf = new RectF();
+    private final List<Rect> exclusionRects = new ArrayList<>(2);
+    private final Rect exclLeft = new Rect(), exclRight = new Rect();
+    private int skinMode;
+    private int hapticLevel = 2;
+    private boolean clickSoundEnabled;
+    private final Vibrator vibrator;
+    private boolean fastForwardActive;
+    private long saveLedFlashUntilMs;
+    private final Runnable ledFadeInvalidate = this::invalidate;
+    private boolean analogStickEnabled;
+    private float stickKnobX, stickKnobY;
+    private int qsPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int ffPointerId = MotionEvent.INVALID_POINTER_ID;
+    private boolean qsPressed, ffPressed;
 
     // Visibility state
     private boolean controlsVisible = true;
@@ -120,10 +169,30 @@ final class RetroVirtualGamepadView extends View {
     private boolean togglePressed;
     private boolean menuPressed;
 
+    // Interactive layout editor state (per-platform normalized offsets + scale + opacity)
+    private final SharedPreferences padPrefs;
+    private final float[] groupDx = new float[GROUP_COUNT];
+    private final float[] groupDy = new float[GROUP_COUNT];
+    private float padScale = 1.0f;
+    private float userAlpha = 1.0f;
+    private boolean editMode;
+    private int dragGroup = GROUP_NONE;
+    private int dragPointerId = MotionEvent.INVALID_POINTER_ID;
+    private float dragStartX, dragStartY, dragOrigDx, dragOrigDy;
+    private int editorBtnPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int editorBtnActive = -1;
+    private final Paint dashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF editorBar = new RectF();
+    private final RectF edScaleDown = new RectF(), edScaleUp = new RectF();
+    private final RectF edOpacity = new RectF(), edReset = new RectF(), edDone = new RectF();
+    private final RectF faceBounds = new RectF();
+
     RetroVirtualGamepadView(Context context, Listener listener) {
         super(context);
         this.listener = listener;
         this.density = context.getResources().getDisplayMetrics().density;
+        this.padPrefs = context.getSharedPreferences(PREFS_PAD, Context.MODE_PRIVATE);
+        this.vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
         setFocusable(false);
         setFocusableInTouchMode(false);
         setSoundEffectsEnabled(false);
@@ -146,7 +215,147 @@ final class RetroVirtualGamepadView extends View {
         iconPaint.setStrokeCap(Paint.Cap.ROUND);
         iconPaint.setStrokeJoin(Paint.Join.ROUND);
 
+        dashPaint.setStyle(Paint.Style.STROKE);
+        dashPaint.setStrokeWidth(Math.max(1.2f, 1.25f * density));
+        dashPaint.setPathEffect(new DashPathEffect(new float[]{5f * density, 4f * density}, 0f));
+
         setPlatform("NES");
+    }
+
+    boolean isEditMode() { return editMode; }
+
+    void setEditMode(boolean enabled) {
+        if (this.editMode == enabled) return;
+        this.editMode = enabled;
+        dragGroup = GROUP_NONE;
+        dragPointerId = MotionEvent.INVALID_POINTER_ID;
+        editorBtnPointerId = MotionEvent.INVALID_POINTER_ID;
+        editorBtnActive = -1;
+        resetInputState();
+        if (enabled) {
+            controlsVisible = true;
+            controlsAlpha = 1f;
+            cancelVisibilityFade();
+        }
+        computeLayout(getWidth(), getHeight());
+        invalidate();
+    }
+
+    private String padPrefPrefix() {
+        return "pad." + platform.toLowerCase(java.util.Locale.ROOT).replace(' ', '_') + ".";
+    }
+
+    private void loadPadLayout() {
+        String p = padPrefPrefix();
+        padScale = clamp(padPrefs.getFloat(p + "scale", 1.0f), 0.70f, 1.35f);
+        userAlpha = clamp(padPrefs.getFloat(p + "alpha", 1.0f), 0.35f, 1.0f);
+        skinMode = padPrefs.getInt("global.skin", SKIN_DARK);
+        hapticLevel = Math.max(0, Math.min(3, padPrefs.getInt("global.hapticLevel", 2)));
+        clickSoundEnabled = padPrefs.getBoolean("global.clickSound", false);
+        analogStickEnabled = padPrefs.getBoolean(p + "analogStick", false) && isAnalogPlatform(platform);
+        for (int i = 0; i < GROUP_COUNT; i++) {
+            groupDx[i] = clamp(padPrefs.getFloat(p + GROUP_KEYS[i] + ".dx", 0f), -0.45f, 0.45f);
+            groupDy[i] = clamp(padPrefs.getFloat(p + GROUP_KEYS[i] + ".dy", 0f), -0.45f, 0.45f);
+        }
+    }
+
+    static boolean isAnalogPlatform(String plat) {
+        return "N64".equals(plat) || "PSP".equals(plat) || "Dreamcast".equals(plat)
+                || "GameCube".equals(plat) || "Wii".equals(plat) || "PS2".equals(plat);
+    }
+
+    int getSkinMode() { return skinMode; }
+
+    int getHapticLevel() { return hapticLevel; }
+
+    void setHapticLevel(int level) {
+        hapticLevel = Math.max(0, Math.min(3, level));
+        padPrefs.edit().putInt("global.hapticLevel", hapticLevel).apply();
+        pulseHaptic(false);
+    }
+
+    boolean isClickSoundEnabled() { return clickSoundEnabled; }
+
+    void setClickSoundEnabled(boolean enabled) {
+        clickSoundEnabled = enabled;
+        padPrefs.edit().putBoolean("global.clickSound", enabled).apply();
+        setSoundEffectsEnabled(enabled);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void pulseHaptic(boolean light) {
+        if (clickSoundEnabled) playSoundEffect(SoundEffectConstants.CLICK);
+        if (hapticLevel == 0) return;
+        long ms = light
+                ? (hapticLevel == 1 ? 6L : hapticLevel == 2 ? 11L : 18L)
+                : (hapticLevel == 1 ? 12L : hapticLevel == 2 ? 22L : 34L);
+        try {
+            if (vibrator != null && vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= 26) {
+                    int amp = hapticLevel == 1 ? 70 : (hapticLevel == 2 ? 150 : 255);
+                    vibrator.vibrate(VibrationEffect.createOneShot(ms, amp));
+                } else {
+                    vibrator.vibrate(ms);
+                }
+                return;
+            }
+        } catch (RuntimeException ignored) { }
+        performHapticFeedback(light ? HapticFeedbackConstants.CLOCK_TICK : HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    void setSkinMode(int skin) {
+        skinMode = ((skin % 3) + 3) % 3;
+        padPrefs.edit().putInt("global.skin", skinMode).apply();
+        computeLayout(getWidth(), getHeight());
+        invalidate();
+    }
+
+    boolean isAnalogStickEnabled() { return analogStickEnabled; }
+
+    void setAnalogStickEnabled(boolean enabled) {
+        analogStickEnabled = enabled && isAnalogPlatform(platform);
+        padPrefs.edit().putBoolean(padPrefPrefix() + "analogStick", analogStickEnabled).apply();
+        stickKnobX = dpadCx;
+        stickKnobY = dpadCy;
+        if (listener != null) listener.onAnalogChanged(0, 0);
+        invalidate();
+    }
+
+    void setFastForwardActive(boolean active) {
+        if (this.fastForwardActive == active) return;
+        this.fastForwardActive = active;
+        invalidate();
+    }
+
+    void flashSaveLed() {
+        saveLedFlashUntilMs = android.os.SystemClock.elapsedRealtime() + 1200L;
+        removeCallbacks(ledFadeInvalidate);
+        invalidate();
+        postDelayed(ledFadeInvalidate, 1250L);
+    }
+
+    private void savePadLayout() {
+        String p = padPrefPrefix();
+        SharedPreferences.Editor ed = padPrefs.edit()
+                .putFloat(p + "scale", padScale)
+                .putFloat(p + "alpha", userAlpha);
+        for (int i = 0; i < GROUP_COUNT; i++) {
+            ed.putFloat(p + GROUP_KEYS[i] + ".dx", groupDx[i]);
+            ed.putFloat(p + GROUP_KEYS[i] + ".dy", groupDy[i]);
+        }
+        ed.apply();
+    }
+
+    private void resetPadLayout() {
+        padScale = 1.0f;
+        userAlpha = 1.0f;
+        for (int i = 0; i < GROUP_COUNT; i++) {
+            groupDx[i] = 0f;
+            groupDy[i] = 0f;
+        }
+        savePadLayout();
+        computeLayout(getWidth(), getHeight());
+        invalidate();
     }
 
     private float dp(float v) {
@@ -171,13 +380,20 @@ final class RetroVirtualGamepadView extends View {
         String clean = (name == null || name.isEmpty()) ? "NES" : name;
         this.platform = clean;
         applyPlatformLabels();
+        loadPadLayout();
         computeLayout(getWidth(), getHeight());
         invalidate();
     }
 
     private void applyPlatformLabels() {
         boolean nes = "NES".equals(platform);
-        boolean ps1 = "PlayStation".equals(platform);
+        boolean ps1 = "PlayStation".equals(platform) || "PS2".equals(platform);
+        boolean psp = "PSP".equals(platform);
+        boolean n64 = "N64".equals(platform);
+        boolean nds = "NDS".equals(platform);
+        boolean dc = "Dreamcast".equals(platform);
+        boolean saturn = "Saturn".equals(platform);
+        boolean gc = "GameCube".equals(platform) || "Wii".equals(platform);
         boolean snes = "SNES".equals(platform);
         boolean gba = "GBA".equals(platform);
         boolean gb = "GB".equals(platform) || "GBC".equals(platform);
@@ -185,11 +401,11 @@ final class RetroVirtualGamepadView extends View {
         boolean sms = "Master System".equals(platform) || "SG-1000".equals(platform);
         boolean arcade = RetroEmulators.isArcadePlatform(platform);
 
-        hasDiamond = ps1 || snes || genesis || arcade;
-        hasShoulders = ps1 || snes || gba || genesis || arcade;
-        hasTriggers = ps1;
+        hasDiamond = ps1 || psp || n64 || nds || dc || saturn || gc || snes || genesis || arcade;
+        hasShoulders = ps1 || psp || n64 || nds || dc || saturn || gc || snes || gba || genesis || arcade;
+        hasTriggers = ps1 || n64 || saturn || gc || dc;
 
-        labelSelect = arcade ? "COIN" : (genesis ? "MODE" : "SELECT");
+        labelSelect = arcade ? "COIN" : ((genesis || saturn) ? "MODE" : "SELECT");
         labelStart = "START";
 
         if (nes) {
@@ -202,7 +418,7 @@ final class RetroVirtualGamepadView extends View {
             faceLabel[FACE_EAST] = "A";
             setFaceColor(FACE_SOUTH, 0x9E3440, 0x671D26, 0xF3ECEE);
             setFaceColor(FACE_EAST, 0x9E3440, 0x671D26, 0xF3ECEE);
-        } else if (ps1) {
+        } else if (ps1 || psp) {
             faceBit[FACE_SOUTH] = 0;
             faceBit[FACE_EAST] = 1;
             faceBit[FACE_WEST] = 8;
@@ -215,8 +431,50 @@ final class RetroVirtualGamepadView extends View {
             setFaceColor(FACE_EAST, 0x383842, 0x1F1F26, 0xE0A2AB);
             setFaceColor(FACE_WEST, 0x383842, 0x1F1F26, 0xCEAFDF);
             setFaceColor(FACE_NORTH, 0x383842, 0x1F1F26, 0x9ACDBB);
-            labelL1 = "L1"; labelR1 = "R1"; labelL2 = "L2"; labelR2 = "R2";
-        } else if (snes) {
+            labelL1 = psp ? "L" : "L1"; labelR1 = psp ? "R" : "R1"; labelL2 = "L2"; labelR2 = "R2";
+        } else if (n64) {
+            faceBit[FACE_SOUTH] = 0;
+            faceBit[FACE_EAST] = 1;
+            faceBit[FACE_WEST] = 8;
+            faceBit[FACE_NORTH] = 9;
+            faceLabel[FACE_SOUTH] = "A";
+            faceLabel[FACE_EAST] = "C↓";
+            faceLabel[FACE_WEST] = "B";
+            faceLabel[FACE_NORTH] = "C↑";
+            setFaceColor(FACE_SOUTH, 0x2558B0, 0x163670, 0xEEF4FF);
+            setFaceColor(FACE_EAST, 0xB88918, 0x7A570A, 0xFFF7DC);
+            setFaceColor(FACE_WEST, 0x267A45, 0x154A28, 0xEBFFF1);
+            setFaceColor(FACE_NORTH, 0xB88918, 0x7A570A, 0xFFF7DC);
+            labelL1 = "L"; labelR1 = "R"; labelL2 = "Z"; labelR2 = "C→";
+        } else if (gc) {
+            faceBit[FACE_SOUTH] = 0;
+            faceBit[FACE_EAST] = 1;
+            faceBit[FACE_WEST] = 8;
+            faceBit[FACE_NORTH] = 9;
+            faceLabel[FACE_SOUTH] = "A";
+            faceLabel[FACE_EAST] = "X";
+            faceLabel[FACE_WEST] = "B";
+            faceLabel[FACE_NORTH] = "Y";
+            setFaceColor(FACE_SOUTH, 0x268A6B, 0x165441, 0xEAFFF8);
+            setFaceColor(FACE_EAST, 0x454552, 0x292932, 0xEAEAEF);
+            setFaceColor(FACE_WEST, 0xA83240, 0x691D26, 0xFFF0F2);
+            setFaceColor(FACE_NORTH, 0x454552, 0x292932, 0xEAEAEF);
+            labelL1 = "L"; labelR1 = "R"; labelL2 = "ZL"; labelR2 = "Z";
+        } else if (dc) {
+            faceBit[FACE_SOUTH] = 0;
+            faceBit[FACE_EAST] = 1;
+            faceBit[FACE_WEST] = 8;
+            faceBit[FACE_NORTH] = 9;
+            faceLabel[FACE_SOUTH] = "A";
+            faceLabel[FACE_EAST] = "B";
+            faceLabel[FACE_WEST] = "X";
+            faceLabel[FACE_NORTH] = "Y";
+            setFaceColor(FACE_SOUTH, 0xA8363E, 0x691F24, 0xFFF0F2);
+            setFaceColor(FACE_EAST, 0x2A63B0, 0x183B6B, 0xEEF5FF);
+            setFaceColor(FACE_WEST, 0xB8891A, 0x7A570C, 0xFFF7DC);
+            setFaceColor(FACE_NORTH, 0x298047, 0x164E2B, 0xEBFFF1);
+            labelL1 = "L"; labelR1 = "R"; labelL2 = "L2"; labelR2 = "R2";
+        } else if (snes || nds) {
             faceBit[FACE_SOUTH] = 0;
             faceBit[FACE_EAST] = 1;
             faceBit[FACE_WEST] = 8;
@@ -225,12 +483,12 @@ final class RetroVirtualGamepadView extends View {
             faceLabel[FACE_EAST] = "A";
             faceLabel[FACE_WEST] = "Y";
             faceLabel[FACE_NORTH] = "X";
-            setFaceColor(FACE_SOUTH, 0x63558C, 0x3D325D, 0xF2EFF7);
-            setFaceColor(FACE_EAST, 0x63558C, 0x3D325D, 0xF2EFF7);
+            setFaceColor(FACE_SOUTH, nds ? 0x3C3C46 : 0x63558C, nds ? 0x222229 : 0x3D325D, 0xF2EFF7);
+            setFaceColor(FACE_EAST, nds ? 0x3C3C46 : 0x63558C, nds ? 0x222229 : 0x3D325D, 0xF2EFF7);
             setFaceColor(FACE_WEST, 0x454552, 0x292932, 0xDCDCE6);
             setFaceColor(FACE_NORTH, 0x454552, 0x292932, 0xDCDCE6);
             labelL1 = "L"; labelR1 = "R";
-        } else if (genesis) {
+        } else if (genesis || saturn) {
             faceBit[FACE_SOUTH] = 0;
             faceBit[FACE_EAST] = 1;
             faceBit[FACE_WEST] = 8;
@@ -243,7 +501,7 @@ final class RetroVirtualGamepadView extends View {
             setFaceColor(FACE_EAST, 0x9F6434, 0x673D1E, 0xF5EFE8);
             setFaceColor(FACE_WEST, 0x3C3C46, 0x222229, 0xEFEFF2);
             setFaceColor(FACE_NORTH, 0x3C3C46, 0x222229, 0xEFEFF2);
-            labelL1 = "X"; labelR1 = "Z";
+            labelL1 = saturn ? "L" : "X"; labelR1 = saturn ? "R" : "Z"; labelL2 = "X"; labelR2 = "Z";
         } else if (arcade) {
             faceBit[FACE_SOUTH] = 0;
             faceBit[FACE_EAST] = 1;
@@ -336,8 +594,15 @@ final class RetroVirtualGamepadView extends View {
     void resetInputState() {
         togglePointerId = MotionEvent.INVALID_POINTER_ID;
         menuPointerId = MotionEvent.INVALID_POINTER_ID;
+        qsPointerId = MotionEvent.INVALID_POINTER_ID;
+        ffPointerId = MotionEvent.INVALID_POINTER_ID;
         togglePressed = false;
         menuPressed = false;
+        qsPressed = false;
+        ffPressed = false;
+        stickKnobX = dpadCx;
+        stickKnobY = dpadCy;
+        if (listener != null) listener.onAnalogChanged(0, 0);
         resetPadButtonsOnly();
     }
 
@@ -367,6 +632,7 @@ final class RetroVirtualGamepadView extends View {
     }
 
     @Override protected void onDetachedFromWindow() {
+        removeCallbacks(ledFadeInvalidate);
         cancelVisibilityFade();
         resetInputState();
         super.onDetachedFromWindow();
@@ -388,43 +654,62 @@ final class RetroVirtualGamepadView extends View {
         float availH = Math.max(dp(240), h - safeTop - safeBottom);
         float topPad = dp(10);
 
-        float gameW = fillScreen ? w : Math.min(w, h * targetAspect);
+        boolean isPortrait = h > w;
+        float gameW = (fillScreen && !isPortrait) ? w : Math.min(w, h * targetAspect);
         float bezelW = Math.max(0f, (w - gameW) * 0.5f);
-        hasWideBezels = !fillScreen && bezelW >= dp(112);
+        hasWideBezels = !isPortrait && !fillScreen && bezelW >= dp(112);
 
         float leftUsable = hasWideBezels ? Math.max(dp(100), bezelW - safeLeft) : dp(156);
         float rightUsable = hasWideBezels ? Math.max(dp(100), bezelW - safeRight) : dp(156);
         float minBezelUsable = Math.min(leftUsable, rightUsable);
         float edgePad = dp(14);
 
-        if (hasWideBezels) {
-            dpadRadius = clamp(Math.min(availH * 0.185f, minBezelUsable * 0.43f), dp(48), dp(72));
+        if (isPortrait) {
+            dpadRadius = clamp((w - safeLeft - safeRight) * 0.165f, dp(48), dp(66)) * padScale;
+            dpadCx = safeLeft + edgePad + dpadRadius + dp(6);
+            dpadCy = h - safeBottom - dp(76) - dpadRadius;
+        } else if (hasWideBezels) {
+            dpadRadius = clamp(Math.min(availH * 0.185f, minBezelUsable * 0.43f), dp(48), dp(72)) * padScale;
             dpadCx = safeLeft + leftUsable * 0.5f;
             dpadCy = h - safeBottom - dp(56) - dpadRadius;
         } else {
-            dpadRadius = clamp(availH * 0.18f, dp(52), dp(70));
+            dpadRadius = clamp(availH * 0.18f, dp(52), dp(70)) * padScale;
             dpadCx = safeLeft + edgePad + dpadRadius;
             dpadCy = h - safeBottom - dp(16) - dpadRadius;
+        }
+        dpadCx = clamp(dpadCx + groupDx[GROUP_DPAD] * w, safeLeft + dpadRadius * 0.8f, w - safeRight - dpadRadius * 0.8f);
+        dpadCy = clamp(dpadCy + groupDy[GROUP_DPAD] * h, safeTop + dpadRadius * 0.8f, h - safeBottom - dpadRadius * 0.8f);
+        if (dpadPointerId == MotionEvent.INVALID_POINTER_ID) {
+            stickKnobX = dpadCx;
+            stickKnobY = dpadCy;
         }
         dpadGrabRadius = dpadRadius * 1.38f;
         dpadArmHalfW = dpadRadius * 0.295f;
         dpadArmLen = dpadRadius * 0.90f;
         buildUnifiedCrossPath(dpadCx, dpadCy, dpadArmHalfW, dpadArmLen, dp(6.5f));
 
-        // Cache matte shaders (zero allocations inside onDraw)
-        int bodyAlpha = hasWideBezels ? 0xFF : 0xD2;
+        // Cache matte skin shaders (zero allocations inside onDraw)
+        int bodyAlpha = (hasWideBezels || isPortrait) ? 0xFF : 0xD2;
+        int dpadTopRgb = skinMode == SKIN_SNES ? 0x62626C : (skinMode == SKIN_PURPLE ? 0x4E3980 : 0x32323A);
+        int dpadBotRgb = skinMode == SKIN_SNES ? 0x3E3E47 : (skinMode == SKIN_PURPLE ? 0x291B4C : 0x1B1B20);
+        int dimpTopRgb = skinMode == SKIN_SNES ? 0x383842 : (skinMode == SKIN_PURPLE ? 0x21153F : 0x151519);
+        int dimpBotRgb = skinMode == SKIN_SNES ? 0x52525E : (skinMode == SKIN_PURPLE ? 0x3B2866 : 0x28282F);
         dpadBodyPaint.setStyle(Paint.Style.FILL);
         dpadBodyPaint.setShader(new LinearGradient(
                 0f, dpadCy - dpadArmLen, 0f, dpadCy + dpadArmLen,
-                withRgbAlpha(0x32323A, bodyAlpha), withRgbAlpha(0x1B1B20, bodyAlpha), Shader.TileMode.CLAMP));
+                withRgbAlpha(dpadTopRgb, bodyAlpha), withRgbAlpha(dpadBotRgb, bodyAlpha), Shader.TileMode.CLAMP));
 
         dimplePaint.setStyle(Paint.Style.FILL);
         dimplePaint.setShader(new LinearGradient(
                 0f, dpadCy - dpadArmHalfW * 0.72f, 0f, dpadCy + dpadArmHalfW * 0.72f,
-                withRgbAlpha(0x151519, bodyAlpha), withRgbAlpha(0x28282F, bodyAlpha), Shader.TileMode.CLAMP));
+                withRgbAlpha(dimpTopRgb, bodyAlpha), withRgbAlpha(dimpBotRgb, bodyAlpha), Shader.TileMode.CLAMP));
 
-        float faceCx = hasWideBezels ? (w - safeRight - rightUsable * 0.5f) : (w - safeRight - edgePad - dpadRadius);
-        float faceCy = dpadCy;
+        float faceCx = isPortrait ? (w - safeRight - edgePad - dpadRadius - dp(6))
+                : hasWideBezels ? (w - safeRight - rightUsable * 0.5f) : (w - safeRight - edgePad - dpadRadius);
+        float faceCy = isPortrait ? (h - safeBottom - dp(76) - dpadRadius)
+                : hasWideBezels ? (h - safeBottom - dp(56) - dpadRadius) : (h - safeBottom - dp(16) - dpadRadius);
+        faceCx = clamp(faceCx + groupDx[GROUP_FACE] * w, safeLeft + dpadRadius * 0.8f, w - safeRight - dpadRadius * 0.8f);
+        faceCy = clamp(faceCy + groupDy[GROUP_FACE] * h, safeTop + dpadRadius * 0.8f, h - safeBottom - dpadRadius * 0.8f);
         if (hasDiamond) {
             float spread = dpadRadius * 0.61f;
             faceBtnRadius = dpadRadius * 0.355f;
@@ -436,6 +721,8 @@ final class RetroVirtualGamepadView extends View {
             faceY[FACE_WEST] = faceCy;
             faceX[FACE_NORTH] = faceCx;
             faceY[FACE_NORTH] = faceCy - spread;
+            faceBounds.set(faceCx - spread - faceBtnRadius, faceCy - spread - faceBtnRadius,
+                    faceCx + spread + faceBtnRadius, faceCy + spread + faceBtnRadius);
         } else {
             float dx = dpadRadius * 0.43f;
             float dy = dpadRadius * 0.25f;
@@ -448,6 +735,8 @@ final class RetroVirtualGamepadView extends View {
             faceY[FACE_WEST] = -1000f;
             faceX[FACE_NORTH] = -1000f;
             faceY[FACE_NORTH] = -1000f;
+            faceBounds.set(faceCx - dx - faceBtnRadius, faceCy - dy - faceBtnRadius,
+                    faceCx + dx + faceBtnRadius, faceCy + dy + faceBtnRadius);
         }
         int faceCount = hasDiamond ? 4 : 2;
         for (int i = 0; i < faceCount; i++) {
@@ -458,60 +747,114 @@ final class RetroVirtualGamepadView extends View {
                     Shader.TileMode.CLAMP));
         }
 
-        // Top bezel corner icons: PAD toggle (top-left) and MENU (top-right)
+        // Top bezel corner icons: PAD + QS (top-left) and FF + MENU (top-right)
         float chromeH = dp(28);
         float toggleW = dp(48);
         float menuW = dp(44);
+        float pillSmW = dp(38);
         rectToggle.set(safeLeft + edgePad, safeTop + topPad, safeLeft + edgePad + toggleW, safeTop + topPad + chromeH);
+        rectQs.set(rectToggle.right + dp(6), safeTop + topPad, rectToggle.right + dp(6) + pillSmW, safeTop + topPad + chromeH);
         rectMenu.set(w - safeRight - edgePad - menuW, safeTop + topPad, w - safeRight - edgePad, safeTop + topPad + chromeH);
+        rectFf.set(rectMenu.left - dp(6) - pillSmW, safeTop + topPad, rectMenu.left - dp(6), safeTop + topPad + chromeH);
         float hitBottomChrome = rectToggle.top + dp(36);
-        hitToggle.set(Math.max(0f, rectToggle.left - dp(10)), 0f, rectToggle.right + dp(12), hitBottomChrome);
-        hitMenu.set(rectMenu.left - dp(12), 0f, w, hitBottomChrome);
+        hitToggle.set(Math.max(0f, rectToggle.left - dp(10)), 0f, rectToggle.right + dp(4), hitBottomChrome);
+        hitQs.set(rectQs.left - dp(2), 0f, rectQs.right + dp(8), hitBottomChrome);
+        hitMenu.set(rectMenu.left - dp(4), 0f, w, hitBottomChrome);
+        hitFf.set(rectFf.left - dp(8), 0f, rectFf.right + dp(2), hitBottomChrome);
 
-        // Shoulder triggers directly beneath top corner pills
-        float shoulderW = hasWideBezels
+        // Android 10+ edge-swipe Back gesture exclusion over D-pad & Face cluster (max 200dp vertical/side).
+        if (Build.VERSION.SDK_INT >= 29) {
+            int maxBandH = Math.round(dp(196));
+            int exclW = Math.round(Math.min(w * 0.25f, Math.max(bezelW, dpadRadius * 2.2f + safeLeft)));
+            int lyTop = Math.round(clamp(dpadCy - maxBandH * 0.5f, 0f, Math.max(0f, h - maxBandH)));
+            int ryTop = Math.round(clamp(faceCy - maxBandH * 0.5f, 0f, Math.max(0f, h - maxBandH)));
+            exclLeft.set(0, lyTop, exclW, Math.min(h, lyTop + maxBandH));
+            exclRight.set(Math.max(0, w - exclW), ryTop, w, Math.min(h, ryTop + maxBandH));
+            exclusionRects.clear();
+            exclusionRects.add(exclLeft);
+            exclusionRects.add(exclRight);
+            setSystemGestureExclusionRects(exclusionRects);
+        }
+
+        // Shoulder triggers directly beneath top corner pills (plus user drag offsets)
+        float shoulderW = (hasWideBezels
                 ? clamp(minBezelUsable * 0.72f, dp(72), dp(104))
-                : clamp(dpadRadius * 1.24f, dp(68), dp(92));
-        float shoulderH = dp(30);
-        float shoulderTop = safeTop + dp(48);
-        float l1Left = hasWideBezels ? (dpadCx - shoulderW * 0.5f) : (safeLeft + edgePad);
-        float r1Right = hasWideBezels ? (faceCx + shoulderW * 0.5f) : (w - safeRight - edgePad);
-        rectL1.set(l1Left, shoulderTop, l1Left + shoulderW, shoulderTop + shoulderH);
-        hitL1.set(rectL1.left - dp(8), shoulderTop - dp(6), rectL1.right + dp(8), rectL1.bottom + (hasTriggers ? dp(4) : dp(10)));
+                : clamp(dpadRadius * 1.24f, dp(68), dp(92))) * (0.85f + 0.15f * padScale);
+        float shoulderH = dp(30) * (0.85f + 0.15f * padScale);
+        float shoulderTop = isPortrait ? (h - safeBottom - dp(192) - dpadRadius) : (safeTop + dp(48));
+        float baseLeftX = hasWideBezels ? (safeLeft + leftUsable * 0.5f - shoulderW * 0.5f) : (safeLeft + edgePad);
+        float baseRightX = hasWideBezels ? (w - safeRight - rightUsable * 0.5f + shoulderW * 0.5f) : (w - safeRight - edgePad);
+        float l1Left = clamp(baseLeftX + groupDx[GROUP_L1] * w, safeLeft, w - safeRight - shoulderW);
+        float l1Top = clamp(shoulderTop + groupDy[GROUP_L1] * h, safeTop, h - safeBottom - shoulderH);
+        rectL1.set(l1Left, l1Top, l1Left + shoulderW, l1Top + shoulderH);
+        hitL1.set(rectL1.left - dp(8), rectL1.top - dp(6), rectL1.right + dp(8), rectL1.bottom + (hasTriggers ? dp(4) : dp(10)));
 
-        rectR1.set(r1Right - shoulderW, shoulderTop, r1Right, shoulderTop + shoulderH);
-        hitR1.set(rectR1.left - dp(8), shoulderTop - dp(6), rectR1.right + dp(8), rectR1.bottom + (hasTriggers ? dp(4) : dp(10)));
+        float r1Right = clamp(baseRightX + groupDx[GROUP_R1] * w, safeLeft + shoulderW, w - safeRight);
+        float r1Top = clamp(shoulderTop + groupDy[GROUP_R1] * h, safeTop, h - safeBottom - shoulderH);
+        rectR1.set(r1Right - shoulderW, r1Top, r1Right, r1Top + shoulderH);
+        hitR1.set(rectR1.left - dp(8), rectR1.top - dp(6), rectR1.right + dp(8), rectR1.bottom + (hasTriggers ? dp(4) : dp(10)));
 
-        float trigTop = rectL1.bottom + dp(8);
+        float trigTop = shoulderTop + shoulderH + dp(8);
         float trigW = shoulderW * 0.88f;
-        float l2Left = hasWideBezels ? (dpadCx - trigW * 0.5f) : rectL1.left;
-        float r2Right = hasWideBezels ? (faceCx + trigW * 0.5f) : rectR1.right;
-        rectL2.set(l2Left, trigTop, l2Left + trigW, trigTop + dp(26));
+        float trigH = dp(26) * (0.85f + 0.15f * padScale);
+        float l2BaseLeft = hasWideBezels ? (safeLeft + leftUsable * 0.5f - trigW * 0.5f) : baseLeftX;
+        float r2BaseRight = hasWideBezels ? (w - safeRight - rightUsable * 0.5f + trigW * 0.5f) : baseRightX;
+        float l2Left = clamp(l2BaseLeft + groupDx[GROUP_L2] * w, safeLeft, w - safeRight - trigW);
+        float l2Top = clamp(trigTop + groupDy[GROUP_L2] * h, safeTop, h - safeBottom - trigH);
+        rectL2.set(l2Left, l2Top, l2Left + trigW, l2Top + trigH);
         hitL2.set(rectL2.left - dp(8), rectL2.top - dp(4), rectL2.right + dp(8), rectL2.bottom + dp(10));
 
-        rectR2.set(r2Right - trigW, trigTop, r2Right, trigTop + dp(26));
+        float r2Right = clamp(r2BaseRight + groupDx[GROUP_R2] * w, safeLeft + trigW, w - safeRight);
+        float r2Top = clamp(trigTop + groupDy[GROUP_R2] * h, safeTop, h - safeBottom - trigH);
+        rectR2.set(r2Right - trigW, r2Top, r2Right, r2Top + trigH);
         hitR2.set(rectR2.left - dp(8), rectR2.top - dp(4), rectR2.right + dp(8), rectR2.bottom + dp(10));
 
-        // Classic angled matte rubber SELECT / START pills inside bottom dark bezels
-        float pillW = dp(58);
-        float pillH = dp(19);
+        // Classic angled matte rubber SELECT / START pills inside bottom dark bezels (plus user drag offsets)
+        float pillW = dp(58) * (0.88f + 0.12f * padScale);
+        float pillH = dp(19) * (0.88f + 0.12f * padScale);
         if (hasWideBezels) {
             selectTiltDeg = -14f;
+            float baseSelCx = safeLeft + leftUsable * 0.5f;
+            float baseStaCx = w - safeRight - rightUsable * 0.5f;
             float pillCy = h - safeBottom - dp(25);
-            rectSelect.set(dpadCx - pillW * 0.5f, pillCy - pillH * 0.5f, dpadCx + pillW * 0.5f, pillCy + pillH * 0.5f);
-            rectStart.set(faceCx - pillW * 0.5f, pillCy - pillH * 0.5f, faceCx + pillW * 0.5f, pillCy + pillH * 0.5f);
-            hitSelect.set(rectSelect.left - dp(12), pillCy - dp(22), rectSelect.right + dp(12), h);
-            hitStart.set(rectStart.left - dp(12), pillCy - dp(22), rectStart.right + dp(12), h);
+            float selCx = clamp(baseSelCx + groupDx[GROUP_SELECT] * w, safeLeft + pillW * 0.5f, w - safeRight - pillW * 0.5f);
+            float selCy = clamp(pillCy + groupDy[GROUP_SELECT] * h, safeTop + pillH, h - safeBottom - pillH * 0.5f);
+            float staCx = clamp(baseStaCx + groupDx[GROUP_START] * w, safeLeft + pillW * 0.5f, w - safeRight - pillW * 0.5f);
+            float staCy = clamp(pillCy + groupDy[GROUP_START] * h, safeTop + pillH, h - safeBottom - pillH * 0.5f);
+            rectSelect.set(selCx - pillW * 0.5f, selCy - pillH * 0.5f, selCx + pillW * 0.5f, selCy + pillH * 0.5f);
+            rectStart.set(staCx - pillW * 0.5f, staCy - pillH * 0.5f, staCx + pillW * 0.5f, staCy + pillH * 0.5f);
+            hitSelect.set(rectSelect.left - dp(12), selCy - dp(22), rectSelect.right + dp(12), selCy + dp(22));
+            hitStart.set(rectStart.left - dp(12), staCy - dp(22), rectStart.right + dp(12), staCy + dp(22));
         } else {
             selectTiltDeg = 0f;
             float pillBottom = h - safeBottom - dp(14);
-            float selLeft = dpadCx + dpadRadius + dp(14);
-            float staRight = faceCx - dpadRadius - dp(14);
-            rectSelect.set(selLeft, pillBottom - pillH, selLeft + pillW, pillBottom);
-            rectStart.set(staRight - pillW, pillBottom - pillH, staRight, pillBottom);
-            hitSelect.set(rectSelect.left - dp(8), pillBottom - dp(44), rectSelect.right + dp(8), h);
-            hitStart.set(rectStart.left - dp(8), pillBottom - dp(44), rectStart.right + dp(8), h);
+            float baseSelLeft = safeLeft + edgePad + dpadRadius * 2f + dp(14);
+            float baseStaRight = w - safeRight - edgePad - dpadRadius * 2f - dp(14);
+            float selLeft = clamp(baseSelLeft + groupDx[GROUP_SELECT] * w, safeLeft, w - safeRight - pillW);
+            float selTop = clamp(pillBottom - pillH + groupDy[GROUP_SELECT] * h, safeTop, h - safeBottom - pillH);
+            float staRight = clamp(baseStaRight + groupDx[GROUP_START] * w, safeLeft + pillW, w - safeRight);
+            float staTop = clamp(pillBottom - pillH + groupDy[GROUP_START] * h, safeTop, h - safeBottom - pillH);
+            rectSelect.set(selLeft, selTop, selLeft + pillW, selTop + pillH);
+            rectStart.set(staRight - pillW, staTop, staRight, staTop + pillH);
+            hitSelect.set(rectSelect.left - dp(8), rectSelect.top - dp(14), rectSelect.right + dp(8), rectSelect.bottom + dp(14));
+            hitStart.set(rectStart.left - dp(8), rectStart.top - dp(14), rectStart.right + dp(8), rectStart.bottom + dp(14));
         }
+
+        // Top-center floating Editor HUD bar geometry
+        float barW = Math.min(w - safeLeft - safeRight - dp(24), dp(374));
+        float barH = dp(40);
+        float barLeft = (w - barW) * 0.5f;
+        float barTop = safeTop + dp(10);
+        editorBar.set(barLeft, barTop, barLeft + barW, barTop + barH);
+        float pad = dp(5);
+        float btnH = barH - pad * 2f;
+        float x = barLeft + pad;
+        edScaleDown.set(x, barTop + pad, x + dp(34), barTop + pad + btnH); x = edScaleDown.right + dp(40);
+        edScaleUp.set(x, barTop + pad, x + dp(34), barTop + pad + btnH); x = edScaleUp.right + dp(8);
+        edOpacity.set(x, barTop + pad, x + dp(68), barTop + pad + btnH);
+        float doneW = dp(64);
+        edDone.set(barLeft + barW - pad - doneW, barTop + pad, barLeft + barW - pad, barTop + pad + btnH);
+        edReset.set(edDone.left - dp(6) - dp(58), barTop + pad, edDone.left - dp(6), barTop + pad + btnH);
 
         pillBodyPaint.setStyle(Paint.Style.FILL);
         pillBodyPaint.setShader(new LinearGradient(
@@ -549,8 +892,128 @@ final class RetroVirtualGamepadView extends View {
         dpadCrossPath.close();
     }
 
+    private int hitTestEditorBar(float x, float y) {
+        if (edScaleDown.contains(x, y)) return 0;
+        if (edScaleUp.contains(x, y)) return 1;
+        if (edOpacity.contains(x, y)) return 2;
+        if (edReset.contains(x, y)) return 3;
+        if (edDone.contains(x, y)) return 4;
+        return -1;
+    }
+
+    private int hitTestEditGroup(float x, float y) {
+        float dx = x - dpadCx, dy = y - dpadCy;
+        if ((dx * dx + dy * dy) <= (dpadRadius * 1.18f) * (dpadRadius * 1.18f)) return GROUP_DPAD;
+        if (x >= faceBounds.left - dp(10) && x <= faceBounds.right + dp(10)
+                && y >= faceBounds.top - dp(10) && y <= faceBounds.bottom + dp(10)) return GROUP_FACE;
+        if (hasShoulders) {
+            if (hitL1.contains(x, y)) return GROUP_L1;
+            if (hitR1.contains(x, y)) return GROUP_R1;
+            if (hasTriggers) {
+                if (hitL2.contains(x, y)) return GROUP_L2;
+                if (hitR2.contains(x, y)) return GROUP_R2;
+            }
+        }
+        if (hitSelect.contains(x, y)) return GROUP_SELECT;
+        if (hitStart.contains(x, y)) return GROUP_START;
+        return GROUP_NONE;
+    }
+
+    private boolean handleEditTouch(MotionEvent event) {
+        int action = event.getActionMasked();
+        int idx = event.getActionIndex();
+        int pid = event.getPointerId(idx);
+        float x = event.getX(idx), y = event.getY(idx);
+        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            int btn = hitTestEditorBar(x, y);
+            if (btn >= 0) {
+                editorBtnPointerId = pid;
+                editorBtnActive = btn;
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            }
+            if (editorBar.contains(x, y)) return true;
+            if (dragPointerId == MotionEvent.INVALID_POINTER_ID) {
+                int g = hitTestEditGroup(x, y);
+                if (g != GROUP_NONE) {
+                    dragGroup = g;
+                    dragPointerId = pid;
+                    dragStartX = x;
+                    dragStartY = y;
+                    dragOrigDx = groupDx[g];
+                    dragOrigDy = groupDy[g];
+                    performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    invalidate();
+                    return true;
+                }
+            }
+            return true;
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            if (dragPointerId != MotionEvent.INVALID_POINTER_ID && dragGroup != GROUP_NONE) {
+                int pIdx = event.findPointerIndex(dragPointerId);
+                if (pIdx >= 0 && getWidth() > 0 && getHeight() > 0) {
+                    // Pure 1:1 direct manipulation — zero easing, zero lag.
+                    groupDx[dragGroup] = clamp(dragOrigDx + (event.getX(pIdx) - dragStartX) / getWidth(), -0.45f, 0.45f);
+                    groupDy[dragGroup] = clamp(dragOrigDy + (event.getY(pIdx) - dragStartY) / getHeight(), -0.45f, 0.45f);
+                    computeLayout(getWidth(), getHeight());
+                    invalidate();
+                }
+            }
+            return true;
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            if (pid == editorBtnPointerId) {
+                int btn = editorBtnActive;
+                editorBtnPointerId = MotionEvent.INVALID_POINTER_ID;
+                editorBtnActive = -1;
+                if (hitTestEditorBar(x, y) == btn) {
+                    if (btn == 0) {
+                        padScale = clamp(Math.round((padScale - 0.05f) * 20f) / 20f, 0.70f, 1.35f);
+                        savePadLayout(); computeLayout(getWidth(), getHeight());
+                    } else if (btn == 1) {
+                        padScale = clamp(Math.round((padScale + 0.05f) * 20f) / 20f, 0.70f, 1.35f);
+                        savePadLayout(); computeLayout(getWidth(), getHeight());
+                    } else if (btn == 2) {
+                        int curIdx = 0;
+                        for (int i = 0; i < ALPHA_STEPS.length; i++) {
+                            if (Math.abs(userAlpha - ALPHA_STEPS[i]) < 0.08f) { curIdx = i; break; }
+                        }
+                        userAlpha = ALPHA_STEPS[(curIdx + 1) % ALPHA_STEPS.length];
+                        savePadLayout();
+                    } else if (btn == 3) {
+                        resetPadLayout();
+                    } else if (btn == 4) {
+                        savePadLayout();
+                        setEditMode(false);
+                        if (listener != null) listener.onEditModeDone();
+                        return true;
+                    }
+                }
+                invalidate();
+                return true;
+            }
+            if (pid == dragPointerId) {
+                dragPointerId = MotionEvent.INVALID_POINTER_ID;
+                dragGroup = GROUP_NONE;
+                savePadLayout();
+                invalidate();
+                return true;
+            }
+            return true;
+        } else if (action == MotionEvent.ACTION_CANCEL) {
+            dragPointerId = MotionEvent.INVALID_POINTER_ID;
+            dragGroup = GROUP_NONE;
+            editorBtnPointerId = MotionEvent.INVALID_POINTER_ID;
+            editorBtnActive = -1;
+            invalidate();
+            return true;
+        }
+        return true;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (getVisibility() != VISIBLE) return false;
+        if (editMode) return handleEditTouch(event);
         int action = event.getActionMasked();
         int actionIndex = event.getActionIndex();
         int actionPointerId = event.getPointerId(actionIndex);
@@ -572,6 +1035,20 @@ final class RetroVirtualGamepadView extends View {
                 invalidate();
                 return true;
             }
+            if (controlsVisible && hitQs.contains(x, y)) {
+                qsPointerId = actionPointerId;
+                qsPressed = true;
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            }
+            if (controlsVisible && hitFf.contains(x, y)) {
+                ffPointerId = actionPointerId;
+                ffPressed = true;
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            }
             if (!controlsVisible) {
                 return false;
             }
@@ -589,6 +1066,14 @@ final class RetroVirtualGamepadView extends View {
             if (menuPointerId != MotionEvent.INVALID_POINTER_ID) {
                 int idx = event.findPointerIndex(menuPointerId);
                 menuPressed = idx >= 0 && hitMenu.contains(event.getX(idx), event.getY(idx));
+            }
+            if (qsPointerId != MotionEvent.INVALID_POINTER_ID) {
+                int idx = event.findPointerIndex(qsPointerId);
+                qsPressed = idx >= 0 && hitQs.contains(event.getX(idx), event.getY(idx));
+            }
+            if (ffPointerId != MotionEvent.INVALID_POINTER_ID) {
+                int idx = event.findPointerIndex(ffPointerId);
+                ffPressed = idx >= 0 && hitFf.contains(event.getX(idx), event.getY(idx));
             }
             if (!controlsVisible && togglePointerId == MotionEvent.INVALID_POINTER_ID && menuPointerId == MotionEvent.INVALID_POINTER_ID) {
                 return false;
@@ -618,8 +1103,29 @@ final class RetroVirtualGamepadView extends View {
                 }
                 invalidate();
             }
+            if (actionPointerId == qsPointerId) {
+                float x = event.getX(actionIndex);
+                float y = event.getY(actionIndex);
+                boolean fire = qsPressed && hitQs.contains(x, y);
+                qsPointerId = MotionEvent.INVALID_POINTER_ID;
+                qsPressed = false;
+                if (fire && listener != null) listener.onQuickSaveRequested();
+                invalidate();
+            }
+            if (actionPointerId == ffPointerId) {
+                float x = event.getX(actionIndex);
+                float y = event.getY(actionIndex);
+                boolean fire = ffPressed && hitFf.contains(x, y);
+                ffPointerId = MotionEvent.INVALID_POINTER_ID;
+                ffPressed = false;
+                if (fire && listener != null) listener.onToggleFastForwardRequested();
+                invalidate();
+            }
             if (actionPointerId == dpadPointerId) {
                 dpadPointerId = MotionEvent.INVALID_POINTER_ID;
+                stickKnobX = dpadCx;
+                stickKnobY = dpadCy;
+                if (analogStickEnabled && listener != null) listener.onAnalogChanged(0, 0);
             }
         } else if (action == MotionEvent.ACTION_CANCEL) {
             resetInputState();
@@ -653,6 +1159,21 @@ final class RetroVirtualGamepadView extends View {
                 float y = event.getY(i);
 
                 if (pid == dpadPointerId) {
+                    if (analogStickEnabled) {
+                        float dx = x - dpadCx, dy = y - dpadCy;
+                        float maxR = dpadRadius * 0.72f;
+                        float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                        float mag = Math.min(1f, dist / Math.max(1f, maxR));
+                        float nx = dist > 0.5f ? dx / dist : 0f;
+                        float ny = dist > 0.5f ? dy / dist : 0f;
+                        stickKnobX = dpadCx + nx * maxR * mag;
+                        stickKnobY = dpadCy + ny * maxR * mag;
+                        if (listener != null) {
+                            listener.onAnalogChanged(Math.round(nx * mag * 32767f), Math.round(ny * mag * 32767f));
+                        }
+                        ownsAnyPointer = true;
+                        continue;
+                    }
                     newDpad |= resolveDpadMask(x - dpadCx, y - dpadCy);
                     ownsAnyPointer = true;
                     continue;
@@ -692,9 +1213,9 @@ final class RetroVirtualGamepadView extends View {
         int newMask = newDpad | newButtons;
         int addedButtons = (newButtons & ~currentMask);
         if (addedButtons != 0) {
-            performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            pulseHaptic(false);
         } else if (newDpad != 0 && newDpad != lastDpadMask) {
-            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            pulseHaptic(true);
         }
 
         boolean changed = newMask != currentMask;
@@ -704,10 +1225,10 @@ final class RetroVirtualGamepadView extends View {
             lastEmittedMask = newMask;
             if (listener != null) listener.onPadMaskChanged(newMask);
         }
-        if (changed || togglePressed || menuPressed) {
+        if (changed || togglePressed || menuPressed || qsPressed || ffPressed || (analogStickEnabled && dpadPointerId != MotionEvent.INVALID_POINTER_ID)) {
             invalidate();
         }
-        return ownsAnyPointer || action == MotionEvent.ACTION_DOWN;
+        return ownsAnyPointer;
     }
 
     private int resolveDpadMask(float dx, float dy) {
@@ -730,12 +1251,24 @@ final class RetroVirtualGamepadView extends View {
         if (getWidth() <= 0 || getHeight() <= 0) return;
 
         // Top bezel corner icons remain tucked away from the center game HUD
-        drawCornerChrome(canvas);
+        if (!editMode) {
+            drawCornerChrome(canvas);
+        }
 
-        if (controlsAlpha <= 0.01f) return;
-        float a = controlsAlpha;
+        if (controlsAlpha <= 0.01f && !editMode) return;
+        float a = editMode ? Math.max(0.76f, userAlpha) : (controlsAlpha * userAlpha);
 
-        drawUnifiedDpad(canvas, a);
+        if (getHeight() > getWidth()) {
+            drawPortraitHandheldDeck(canvas, a);
+        } else if (hasWideBezels) {
+            drawHardwareBezelDetails(canvas, a);
+        }
+
+        if (analogStickEnabled) {
+            drawAnalogStick(canvas, a);
+        } else {
+            drawUnifiedDpad(canvas, a);
+        }
         drawMatteFaceButtons(canvas, a);
         if (hasShoulders) {
             drawMatteShoulder(canvas, rectL1, labelL1, isPressed(BIT_L1), a);
@@ -747,6 +1280,66 @@ final class RetroVirtualGamepadView extends View {
         }
         drawRubberPill(canvas, rectSelect, labelSelect, isPressed(BIT_SELECT), selectTiltDeg, a);
         drawRubberPill(canvas, rectStart, labelStart, isPressed(BIT_START), selectTiltDeg, a);
+
+        if (editMode) {
+            drawEditGuidesAndBar(canvas);
+        }
+    }
+
+    private void drawEditGuidesAndBar(Canvas canvas) {
+        // Subtle dashed wireframe bounds around each movable control
+        drawGroupGuideCircle(canvas, dpadCx, dpadCy, dpadRadius * 1.08f, dragGroup == GROUP_DPAD);
+        drawGroupGuideRect(canvas, faceBounds, dp(14), dragGroup == GROUP_FACE);
+        if (hasShoulders) {
+            drawGroupGuideRect(canvas, rectL1, dp(10), dragGroup == GROUP_L1);
+            drawGroupGuideRect(canvas, rectR1, dp(10), dragGroup == GROUP_R1);
+            if (hasTriggers) {
+                drawGroupGuideRect(canvas, rectL2, dp(10), dragGroup == GROUP_L2);
+                drawGroupGuideRect(canvas, rectR2, dp(10), dragGroup == GROUP_R2);
+            }
+        }
+        drawGroupGuideRect(canvas, rectSelect, dp(10), dragGroup == GROUP_SELECT);
+        drawGroupGuideRect(canvas, rectStart, dp(10), dragGroup == GROUP_START);
+
+        // Top-center floating matte editor toolbar
+        float br = editorBar.height() * 0.5f;
+        fillPaint.setColor(0xF014141A);
+        canvas.drawRoundRect(editorBar, br, br, fillPaint);
+        strokePaint.setStrokeWidth(Math.max(1f, dp(1f)));
+        strokePaint.setColor(0x44FFFFFF);
+        canvas.drawRoundRect(editorBar, br, br, strokePaint);
+
+        drawEditorPill(canvas, edScaleDown, "−", false, editorBtnActive == 0);
+        textPaint.setTextSize(dp(11.5f));
+        textPaint.setColor(0xFFF0F0F5);
+        float scaleCx = (edScaleDown.right + edScaleUp.left) * 0.5f;
+        float barBase = editorBar.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
+        canvas.drawText(Math.round(padScale * 100f) + "%", scaleCx, barBase, textPaint);
+        drawEditorPill(canvas, edScaleUp, "+", false, editorBtnActive == 1);
+        drawEditorPill(canvas, edOpacity, "α " + Math.round(userAlpha * 100f) + "%", false, editorBtnActive == 2);
+        drawEditorPill(canvas, edReset, "Reset", false, editorBtnActive == 3);
+        drawEditorPill(canvas, edDone, "Done", true, editorBtnActive == 4);
+    }
+
+    private void drawGroupGuideCircle(Canvas canvas, float cx, float cy, float r, boolean active) {
+        dashPaint.setColor(active ? 0xFFF5F5F7 : 0x66FFFFFF);
+        canvas.drawCircle(cx, cy, r, dashPaint);
+    }
+
+    private void drawGroupGuideRect(Canvas canvas, RectF rect, float radius, boolean active) {
+        tmpRect.set(rect.left - dp(4), rect.top - dp(4), rect.right + dp(4), rect.bottom + dp(4));
+        dashPaint.setColor(active ? 0xFFF5F5F7 : 0x66FFFFFF);
+        canvas.drawRoundRect(tmpRect, radius, radius, dashPaint);
+    }
+
+    private void drawEditorPill(Canvas canvas, RectF r, String label, boolean primary, boolean pressed) {
+        float cr = r.height() * 0.5f;
+        fillPaint.setColor(primary ? (pressed ? 0xFFDCDCE4 : 0xFFF5F5F7) : (pressed ? 0xFF3E3E48 : 0xFF26262F));
+        canvas.drawRoundRect(r, cr, cr, fillPaint);
+        textPaint.setTextSize(dp(11.5f));
+        textPaint.setColor(primary ? 0xFF0E0E10 : 0xFFF0F0F5);
+        float base = r.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
+        canvas.drawText(label, r.centerX(), base, textPaint);
     }
 
     private boolean isPressed(int bit) {
@@ -801,6 +1394,45 @@ final class RetroVirtualGamepadView extends View {
         canvas.drawLine(mx - dp(6), my - dp(4), mx + dp(6), my - dp(4), iconPaint);
         canvas.drawLine(mx - dp(6), my, mx + dp(6), my, iconPaint);
         canvas.drawLine(mx - dp(6), my + dp(4), mx + dp(6), my + dp(4), iconPaint);
+
+        if (controlsVisible) {
+            // Subtle QS (Quick Save) & FF (2× Fast-Forward) bezel pills
+            fillPaint.setColor(qsPressed ? 0xFF3A3A44 : idleFill);
+            canvas.drawRoundRect(rectQs, r, r, fillPaint);
+            strokePaint.setColor(qsPressed ? 0x66FFFFFF : idleStroke);
+            canvas.drawRoundRect(rectQs, r, r, strokePaint);
+            textPaint.setTextSize(dp(10f));
+            textPaint.setColor(0xDCE8E8EE);
+            canvas.drawText("QS", rectQs.centerX(), rectQs.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f, textPaint);
+
+            fillPaint.setColor(fastForwardActive ? 0xFFF5F5F7 : (ffPressed ? 0xFF3A3A44 : idleFill));
+            canvas.drawRoundRect(rectFf, r, r, fillPaint);
+            strokePaint.setColor(fastForwardActive ? 0xFFFFFFFF : (ffPressed ? 0x66FFFFFF : idleStroke));
+            canvas.drawRoundRect(rectFf, r, r, strokePaint);
+            textPaint.setColor(fastForwardActive ? 0xFF0E0E10 : 0xDCE8E8EE);
+            canvas.drawText("FF", rectFf.centerX(), rectFf.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f, textPaint);
+        }
+    }
+
+    private void drawAnalogStick(Canvas canvas, float a) {
+        float wellR = dpadRadius * 0.96f;
+        fillPaint.setColor(withAlpha(skinMode == SKIN_SNES ? 0x383840 : 0x0E0E12, a, hasWideBezels ? 0xFF : 0x80));
+        canvas.drawCircle(dpadCx, dpadCy, wellR, fillPaint);
+        strokePaint.setStrokeWidth(Math.max(1f, dp(1.1f)));
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x22));
+        canvas.drawCircle(dpadCx, dpadCy, wellR, strokePaint);
+
+        float knobR = dpadRadius * 0.52f;
+        shadowPaint.setColor(withAlpha(0x000000, a, 0x80));
+        canvas.drawCircle(stickKnobX, stickKnobY + dp(2.4f), knobR, shadowPaint);
+        int capCol = skinMode == SKIN_SNES ? 0x585862 : (skinMode == SKIN_PURPLE ? 0x503A88 : 0x2E2E37);
+        fillPaint.setColor(withAlpha(capCol, a, 0xFF));
+        canvas.drawCircle(stickKnobX, stickKnobY, knobR, fillPaint);
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x34));
+        canvas.drawCircle(stickKnobX, stickKnobY, knobR, strokePaint);
+        // Concave inner ring
+        strokePaint.setColor(withAlpha(0x000000, a, 0x55));
+        canvas.drawCircle(stickKnobX, stickKnobY, knobR * 0.62f, strokePaint);
     }
 
     private void drawUnifiedDpad(Canvas canvas, float a) {
@@ -990,5 +1622,48 @@ final class RetroVirtualGamepadView extends View {
         float baseline = tmpRect.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f;
         canvas.drawText(label, tmpRect.centerX(), baseline, textPaint);
         canvas.restore();
+    }
+
+    /** Sculpted Delta/Analogue-inspired handheld deck plate, speaker grille & Power LED for portrait play. */
+    private void drawPortraitHandheldDeck(Canvas canvas, float a) {
+        float deckTop = getHeight() * 0.625f;
+        int deckCol = skinMode == SKIN_SNES ? 0x26262E : (skinMode == SKIN_PURPLE ? 0x1D1333 : 0x131318);
+        fillPaint.setColor(withAlpha(deckCol, a, 0xF5));
+        canvas.drawRect(0f, deckTop, getWidth(), getHeight(), fillPaint);
+        // Subtle chamfered top deck seam
+        strokePaint.setStrokeWidth(Math.max(1f, dp(1f)));
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x1C));
+        canvas.drawLine(0f, deckTop, getWidth(), deckTop, strokePaint);
+        drawHardwareBezelDetails(canvas, a);
+    }
+
+    /** Engraved 6-slot diagonal speaker grille + subtle hardware Power LED (green=1×, amber=2× FF, ivory=Saved). */
+    private void drawHardwareBezelDetails(Canvas canvas, float a) {
+        float w = getWidth(), h = getHeight();
+        boolean isPortrait = h > w;
+        // Speaker grille slits tucked cleanly in lower-right corner bezel
+        float gx = w - safeRight - dp(isPortrait ? 48 : 38);
+        float gy = h - safeBottom - dp(isPortrait ? 18 : 10);
+        strokePaint.setStrokeWidth(Math.max(1.2f, dp(1.8f)));
+        strokePaint.setColor(withAlpha(0x000000, a, 0x99));
+        for (int i = 0; i < 6; i++) {
+            float sx = gx + i * dp(5.2f);
+            canvas.drawLine(sx, gy, sx + dp(4.5f), gy - dp(10.5f), strokePaint);
+        }
+        strokePaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x12));
+        for (int i = 0; i < 6; i++) {
+            float sx = gx + i * dp(5.2f) + dp(0.9f);
+            canvas.drawLine(sx, gy, sx + dp(4.5f), gy - dp(10.5f), strokePaint);
+        }
+        // Hardware Power LED dot
+        boolean savedFlash = android.os.SystemClock.elapsedRealtime() < saveLedFlashUntilMs;
+        int ledRgb = savedFlash ? 0xF5F5F7 : (fastForwardActive ? 0xF59E0B : 0x34D399);
+        float ledX = isPortrait ? (w * 0.5f) : (safeLeft + dp(20));
+        float ledY = isPortrait ? (h * 0.625f + dp(14)) : (h - safeBottom - dp(14));
+        fillPaint.setColor(withAlpha(ledRgb, a, savedFlash ? 0x66 : 0x3C));
+        canvas.drawCircle(ledX, ledY, dp(5.5f), fillPaint);
+        fillPaint.setColor(withAlpha(ledRgb, a, 0xEE));
+        canvas.drawCircle(ledX, ledY, dp(2.4f), fillPaint);
     }
 }

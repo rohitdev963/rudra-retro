@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.UiModeManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -91,6 +92,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private RetroVirtualGamepadView virtualGamepad;
     private boolean touchChromeEnabled;
     private boolean virtualGamepadManualShow;
+    private boolean editingGamepad;
     private boolean autoHideNoticeShown;
     private volatile boolean remoteAutoHidePosted;
     private int safeLeft, safeTop, safeRight, safeBottom;
@@ -109,6 +111,13 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private boolean smoothFilter;
     private boolean fillScreen = true;
     private boolean autoResume = true;
+    private boolean autoSaveOnPause = true;
+    private volatile boolean turboEnabled;
+    private int turboFrameTick;
+    private volatile int virtualAnalogX, virtualAnalogY;
+    private final android.graphics.RectF ndsDestRect = new android.graphics.RectF();
+    private static final int REQ_EXPORT_SAVE = 9101;
+    private static final int REQ_IMPORT_SAVE = 9102;
     private boolean swapFaceButtons;
     private boolean showFpsHud;
     private volatile boolean runAheadEnabled;
@@ -196,6 +205,27 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         gameView.setDisplayFilter(displayFilter);
         gameView.setBezelMode(bezelMode);
         gameView.setSmoothFilter(smoothFilter);
+        gameView.setOnTouchListener((v, ev) -> {
+            if (!"NDS".equals(currentPlatform) || !ready || pausedMenu || closed) return false;
+            int action = ev.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                synchronized (nativeLock) { if (isActiveNativeLocked()) RetroNativeBridge.nativeSetPointer(false, 0, 0); }
+                return true;
+            }
+            gameView.copyDestinationRect(ndsDestRect);
+            if (ndsDestRect.isEmpty()) return false;
+            float x = ev.getX(), y = ev.getY();
+            if (x < ndsDestRect.left || x > ndsDestRect.right || y < ndsDestRect.top || y > ndsDestRect.bottom) {
+                synchronized (nativeLock) { if (isActiveNativeLocked()) RetroNativeBridge.nativeSetPointer(false, 0, 0); }
+                return false;
+            }
+            int nx = Math.round(((x - ndsDestRect.left) / ndsDestRect.width()) * 65534f - 32767f);
+            int ny = Math.round(((y - ndsDestRect.top) / ndsDestRect.height()) * 65534f - 32767f);
+            synchronized (nativeLock) { if (isActiveNativeLocked()) RetroNativeBridge.nativeSetPointer(true, nx, ny); }
+            return true;
+        });
+        autoSaveOnPause = getSharedPreferences("config", 0).getBoolean("retroAutoSaveOnPause", true);
+        turboEnabled = getSharedPreferences("config", 0).getBoolean("retroTurboAB", false);
         root.addView(gameView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         virtualGamepad = new RetroVirtualGamepadView(this, new RetroVirtualGamepadView.Listener() {
@@ -211,6 +241,33 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 virtualGamepadManualShow = visible;
                 if (!visible) RetroInputHub.clearVirtualInput();
                 updateHudInsets();
+            }
+            @Override public void onEditModeDone() {
+                editingGamepad = false;
+                resumeGame();
+            }
+            @Override public void onAnalogChanged(int ax, int ay) {
+                virtualAnalogX = ax;
+                virtualAnalogY = ay;
+            }
+            @Override public void onQuickSaveRequested() {
+                if (ready && !closed && !pausedMenu) {
+                    if (virtualGamepad != null) virtualGamepad.flashSaveLed();
+                    save(0, false);
+                }
+            }
+            @Override public void onToggleFastForwardRequested() {
+                if (!ready || closed) return;
+                speedMode = (speedMode == 1) ? 0 : 1;
+                fastForward = (speedMode == 1);
+                if (virtualGamepad != null) virtualGamepad.setFastForwardActive(fastForward);
+                synchronized (nativeLock) {
+                    if (isActiveNativeLocked()) {
+                        RetroNativeBridge.nativeSetFastForward(fastForward);
+                        RetroNativeBridge.nativeFlushAudio();
+                    }
+                }
+                Toast.makeText(RetroPlayerActivity.this, fastForward ? "2× Fast Forward" : "1× Normal Speed", Toast.LENGTH_SHORT).show();
             }
         });
         virtualGamepad.setAccentColor(RetroStationUI.retroAccentColor(this));
@@ -266,7 +323,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         loadingOverlay.setGravity(Gravity.CENTER_VERTICAL);loadingOverlay.setPadding(dp(16),dp(10),dp(18),dp(10));
         loadingOverlay.setBackground(DetoxDialogStyle.menuSurface(dp(14),dp(1)));
         launchIndicator=new RetroLaunchIndicator(this);
-        loadingOverlay.addView(launchIndicator,new LinearLayout.LayoutParams(dp(34),dp(34)));
+        loadingOverlay.addView(launchIndicator,new LinearLayout.LayoutParams(dp(220),dp(26)));
         status = new TextView(this);
         status.setText("Loading game…");
         status.setTextColor(0xffe6f7ff);
@@ -295,6 +352,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     safeLeft = safeTop = safeRight = safeBottom = 0;
                 }
                 if (virtualGamepad != null) virtualGamepad.setSafeInsets(safeLeft, safeTop, safeRight, safeBottom);
+                if (gameView != null) gameView.setPortraitTopInset(safeTop);
                 updateHudInsets();
             }
             return insets;
@@ -366,9 +424,11 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             boolean hasShoulderRow = padShown && (
                     "PlayStation".equals(currentPlatform) || "SNES".equals(currentPlatform)
                     || "GBA".equals(currentPlatform) || "Genesis".equals(currentPlatform)
-                    || "Sega CD".equals(currentPlatform) || RetroEmulators.isArcadePlatform(currentPlatform));
+                    || RetroEmulators.isDiscPlatform(currentPlatform) || "N64".equals(currentPlatform)
+                    || "NDS".equals(currentPlatform) || RetroEmulators.isArcadePlatform(currentPlatform));
             int topOffset = touchChromeEnabled
-                    ? (hasShoulderRow ? ("PlayStation".equals(currentPlatform) ? dp(118) : dp(86)) : dp(46))
+                    ? (hasShoulderRow ? (("PlayStation".equals(currentPlatform) || "PS2".equals(currentPlatform)
+                        || "GameCube".equals(currentPlatform) || "Wii".equals(currentPlatform)) ? dp(118) : dp(86)) : dp(46))
                     : dp(14);
             lp.leftMargin = safeLeft + dp(14);
             lp.topMargin = safeTop + topOffset;
@@ -384,7 +444,8 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void updateVirtualGamepadVisibility() {
         if (virtualGamepad == null) return;
-        boolean showChrome = touchChromeEnabled && firstFramePresented && !pausedMenu && pendingError == null && !closed;
+        boolean showChrome = touchChromeEnabled && firstFramePresented && pendingError == null && !closed
+                && (!pausedMenu || editingGamepad);
         if (!showChrome) {
             virtualGamepad.resetInputState();
             RetroInputHub.clearVirtualInput();
@@ -393,6 +454,17 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             virtualGamepad.setVisibility(View.VISIBLE);
         }
         updateHudInsets();
+    }
+
+    private void startGamepadEditor() {
+        if (virtualGamepad == null || !touchChromeEnabled) return;
+        if (menu != null) { CompanionInput.clearDialog(menu); menu.dismiss(); menu = null; }
+        editingGamepad = true;
+        pausedMenu = true;
+        clearPhysical();
+        virtualGamepad.setEditMode(true);
+        updateVirtualGamepadVisibility();
+        sync();
     }
 
     private void autoHideVirtualGamepad(String message) {
@@ -462,7 +534,12 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     }
 
     private static boolean isDiscPlatform(String platform) {
-        return "PlayStation".equals(platform) || "Sega CD".equals(platform);
+        return RetroEmulators.isDiscPlatform(platform);
+    }
+
+    private static boolean needsAnalogMirror(String platform) {
+        return "N64".equals(platform) || "PSP".equals(platform) || "Dreamcast".equals(platform)
+                || "GameCube".equals(platform) || "Wii".equals(platform) || "PS2".equals(platform);
     }
 
     private static String displayFillKey(String platform) {
@@ -472,6 +549,13 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         if (RetroEmulators.isSegaPlatform(platform)) return "genesis.display_fill";
         if (RetroEmulators.isArcadePlatform(platform)) return "fbneo.display_fill";
         if ("SNES".equals(platform)) return "snes.display_fill";
+        if ("N64".equals(platform)) return "n64.display_fill";
+        if ("NDS".equals(platform)) return "nds.display_fill";
+        if ("PSP".equals(platform)) return "psp.display_fill";
+        if ("Dreamcast".equals(platform)) return "dc.display_fill";
+        if ("Saturn".equals(platform)) return "saturn.display_fill";
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return "dolphin.display_fill";
+        if ("PS2".equals(platform)) return "ps2.display_fill";
         return "platform." + platform + ".display_fill";
     }
 
@@ -503,7 +587,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 }
                 hash = RetroLibrary.hash((selected.uri + ":" + selected.size).getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 ui.post(() -> { if (!closed) status.setText("Starting " + currentPlatform + "…"); });
-            } else if (isDiscPlatform(currentPlatform)) {
+            } else if ("PlayStation".equals(currentPlatform) || "Sega CD".equals(currentPlatform)) {
                 android.net.Uri source = android.net.Uri.parse(selected.uri);
                 boolean bin = "bin".equals(RetroGamePolicy.extension(selected.name));
                 File uploadedFile = library.uploadedFile(selected.uri);
@@ -527,7 +611,8 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                             String label = total > 0
                                     ? "Preparing " + currentPlatform + " disc… " + Math.min(99, (int) (copied * 100L / total)) + "%"
                                     : "Preparing " + currentPlatform + " disc… " + (copied / (1024 * 1024)) + " MB";
-                            ui.post(() -> { if (!closed) status.setText(label); });
+                            final int pct = total > 0 ? Math.min(99, (int) (copied * 100L / total)) : -1;
+                            ui.post(() -> { if (!closed) { status.setText(label); if (launchIndicator != null) launchIndicator.setProgressPercent(pct); } });
                         };
                         try (InputStream input = getContentResolver().openInputStream(source)) {
                             disc = revision != null
@@ -539,6 +624,54 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 ui.post(() -> { if (!closed) status.setText("Starting " + currentPlatform + "…"); });
                 hash = disc.hash;
                 romFile = disc.file;
+            } else if (RetroEmulators.isStreamedPlatform(currentPlatform) || selected.size > RetroGamePolicy.MAX_ROM_BYTES) {
+                android.net.Uri source = android.net.Uri.parse(selected.uri);
+                File uploadedFile = library.uploadedFile(selected.uri);
+                File directFile = uploadedFile != null && uploadedFile.isFile() ? uploadedFile
+                        : ("file".equals(source.getScheme()) && source.getPath() != null ? new File(source.getPath()) : null);
+                String keepExt = selectedExt.isEmpty() ? defaultExtensionForPlatform(currentPlatform) : selectedExt;
+                hash = RetroLibrary.hash((selected.uri + ":" + selected.size).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                if (directFile != null && directFile.isFile()) {
+                    romFile = directFile;
+                } else {
+                    File streamCache = new File(getCacheDir(), "retro-stream-games");
+                    if (!streamCache.isDirectory() && !streamCache.mkdirs()) throw new IOException("Game cache unavailable");
+                    File cachedFile = new File(streamCache, hash + "." + keepExt);
+                    if (cachedFile.isFile() && cachedFile.length() > 0L && (selected.size <= 0L || cachedFile.length() == selected.size)) {
+                        romFile = cachedFile;
+                    } else {
+                        File tmpFile = new File(streamCache, hash + ".tmp");
+                        ui.post(() -> { if (!closed) status.setText("Preparing " + currentPlatform + " game…"); });
+                        long totalBytes = selected.size;
+                        long copied = 0L;
+                        try (InputStream in = getContentResolver().openInputStream(source);
+                             java.io.FileOutputStream out = new java.io.FileOutputStream(tmpFile)) {
+                            if (in == null) throw new IOException("Game file unavailable");
+                            byte[] buf = new byte[128 * 1024];
+                            int n;
+                            long lastUi = 0L;
+                            while ((n = in.read(buf)) > 0) {
+                                if (closed) { tmpFile.delete(); throw new IOException("Game loading cancelled"); }
+                                out.write(buf, 0, n);
+                                copied += n;
+                                long now = System.currentTimeMillis();
+                                if (now - lastUi > 200L) {
+                                    lastUi = now;
+                                    final long cSnap = copied;
+                                    String label = totalBytes > 0
+                                            ? "Preparing " + currentPlatform + "… " + Math.min(99, (int) (cSnap * 100L / totalBytes)) + "%"
+                                            : "Preparing " + currentPlatform + "… " + (cSnap / (1024 * 1024)) + " MB";
+                                    final int pct = totalBytes > 0 ? Math.min(99, (int) (cSnap * 100L / totalBytes)) : -1;
+                                    ui.post(() -> { if (!closed) { status.setText(label); if (launchIndicator != null) launchIndicator.setProgressPercent(pct); } });
+                                }
+                            }
+                            out.getFD().sync();
+                        }
+                        if (!tmpFile.renameTo(cachedFile)) { tmpFile.delete(); throw new IOException("Could not cache game file"); }
+                        romFile = cachedFile;
+                    }
+                }
+                ui.post(() -> { if (!closed) status.setText("Starting " + currentPlatform + "…"); });
             } else {
                 RetroLibrary.RomPayload payload = library.loadRom(selected);
                 byte[] rom = payload.bytes;
@@ -564,6 +697,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             if (RetroEmulators.isArcadePlatform(currentPlatform)) {
                 stageArcadeSiblingBios(selected, systemDirectory);
             }
+            applyPerGameProfileIfSaved(hash);
             double rate;
             int sampleRate;
             synchronized (nativeLock) {
@@ -837,6 +971,14 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         if ("GBA".equals(platform)) return "gba";
         if ("GB".equals(platform)) return "gb";
         if ("GBC".equals(platform)) return "gbc";
+        if ("N64".equals(platform)) return "z64";
+        if ("NDS".equals(platform)) return "nds";
+        if ("PSP".equals(platform)) return "iso";
+        if ("Dreamcast".equals(platform)) return "chd";
+        if ("Saturn".equals(platform)) return "chd";
+        if ("GameCube".equals(platform)) return "rvz";
+        if ("Wii".equals(platform)) return "wbfs";
+        if ("PS2".equals(platform)) return "iso";
         if ("Genesis".equals(platform)) return "md";
         if ("Sega CD".equals(platform)) return "chd";
         if ("SG-1000".equals(platform)) return "sg";
@@ -1072,6 +1214,13 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         if ("GBA".equals(platform) || "GB".equals(platform) || "GBC".equals(platform)) return "mgba";
         if (RetroEmulators.isSegaPlatform(platform)) return "gpgx";
         if (RetroEmulators.isArcadePlatform(platform)) return "fbneo";
+        if ("N64".equals(platform)) return "mupen64plus_next_gles3";
+        if ("NDS".equals(platform)) return "melonds";
+        if ("PSP".equals(platform)) return "ppsspp";
+        if ("Dreamcast".equals(platform)) return "flycast";
+        if ("Saturn".equals(platform)) return "yabasanshiro";
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return "dolphin";
+        if ("PS2".equals(platform)) return "play";
         return "fceumm";
     }
 
@@ -1148,17 +1297,28 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                             p0x = physAnalog[0][0]; p0y = physAnalog[0][1]; p0rx = physAnalog[0][2]; p0ry = physAnalog[0][3];
                             p1x = physAnalog[1][0]; p1y = physAnalog[1][1]; p1rx = physAnalog[1][2]; p1ry = physAnalog[1][3];
                         }
-                        int ax0 = p0x != 0 ? p0x : RetroInputHub.analogX();
-                        int ay0 = p0y != 0 ? p0y : RetroInputHub.analogY();
+                        if (turboEnabled && ((one & 0x3) != 0)) {
+                            turboFrameTick++;
+                            if ((turboFrameTick & 2) != 0) one &= ~0x3;
+                        }
+                        int ax0 = p0x != 0 ? p0x : (virtualAnalogX != 0 ? virtualAnalogX : RetroInputHub.analogX());
+                        int ay0 = p0y != 0 ? p0y : (virtualAnalogY != 0 ? virtualAnalogY : RetroInputHub.analogY());
                         int rx0 = p0rx != 0 ? p0rx : RetroInputHub.rightAnalogX();
                         int ry0 = p0ry != 0 ? p0ry : RetroInputHub.rightAnalogY();
+                        if (ax0 == 0 && ay0 == 0 && needsAnalogMirror(currentPlatform) && (one & 0xF0) != 0) {
+                            if ((one & (1 << 6)) != 0) ax0 = -32767;
+                            else if ((one & (1 << 7)) != 0) ax0 = 32767;
+                            if ((one & (1 << 4)) != 0) ay0 = -32767;
+                            else if ((one & (1 << 5)) != 0) ay0 = 32767;
+                        }
                         RetroNativeBridge.nativeSetAnalog(0, ax0, ay0, rx0, ry0);
                         int ax1 = p1x != 0 ? p1x : RetroInputHub.analogX(2);
                         int ay1 = p1y != 0 ? p1y : RetroInputHub.analogY(2);
                         int rx1 = p1rx != 0 ? p1rx : RetroInputHub.rightAnalogX(2);
                         int ry1 = p1ry != 0 ? p1ry : RetroInputHub.rightAnalogY(2);
                         RetroNativeBridge.nativeSetAnalog(1, ax1, ay1, rx1, ry1);
-                        boolean useRunAhead = runAheadEnabled && !isDiscPlatform(currentPlatform) && mode == 0
+                        boolean useRunAhead = runAheadEnabled && !RetroEmulators.isStreamedPlatform(currentPlatform)
+                                && !"N64".equals(currentPlatform) && mode == 0
                                 && !RetroEmulators.isArcadePlatform(currentPlatform);
                         if (useRunAhead) {
                             int baseSize = RetroNativeBridge.nativeRunFrame(one, two, frameTarget);
@@ -1457,6 +1617,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void resumeGame() {
         if (menu != null) { CompanionInput.clearDialog(menu); menu.dismiss(); menu = null; }
+        if (editingGamepad && virtualGamepad != null) {
+            editingGamepad = false;
+            virtualGamepad.setEditMode(false);
+        }
         pendingError = null;
         pausedMenu = false;
         updateVirtualGamepadVisibility();
@@ -1477,17 +1641,19 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         titleCol.setOrientation(LinearLayout.VERTICAL);
         TextView eyebrow = new TextView(this);
         eyebrow.setText(eyebrowText);
-        eyebrow.setTextColor(accent);
+        eyebrow.setTextColor(0xFF9494A2);
         eyebrow.setTextSize(10.5f);
         eyebrow.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-        eyebrow.setLetterSpacing(0.12f);
+        eyebrow.setLetterSpacing(0.11f);
+        MenuTypography.skip(eyebrow);
         TextView titleView = new TextView(this);
         titleView.setText(titleText);
-        titleView.setTextColor(0xFFF5FAFF);
-        titleView.setTextSize(18);
+        titleView.setTextColor(0xFFF5F5F7);
+        titleView.setTextSize(19);
         titleView.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         titleView.setSingleLine(true);
         titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        MenuTypography.skip(titleView);
         titleCol.addView(eyebrow);
         titleCol.addView(titleView);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -1495,16 +1661,17 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         if (pillText != null && !pillText.isEmpty()) {
             TextView pill = new TextView(this);
             pill.setText(pillText);
-            pill.setTextColor(accent);
-            pill.setTextSize(10);
+            pill.setTextColor(0xFFD8D8E2);
+            pill.setTextSize(9.5f);
             pill.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-            pill.setLetterSpacing(0.10f);
+            pill.setLetterSpacing(0.12f);
             pill.setPadding(dp(10), dp(4), dp(10), dp(4));
             android.graphics.drawable.GradientDrawable pillBg = new android.graphics.drawable.GradientDrawable();
             pillBg.setCornerRadius(dp(999));
-            pillBg.setColor((accent & 0x00FFFFFF) | 0x24000000);
-            pillBg.setStroke(dp(1), (accent & 0x00FFFFFF) | 0x7A000000);
+            pillBg.setColor(0xFF23232B);
+            pillBg.setStroke(dp(1), 0xFF383844);
             pill.setBackground(pillBg);
+            MenuTypography.skip(pill);
             header.addView(pill, new LinearLayout.LayoutParams(-2, -2));
         }
         return header;
@@ -1512,9 +1679,14 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void applyPauseDialogWindow(AlertDialog dialog, int maxWidthDp) {
         if (dialog.getWindow() != null) {
-            int maxW = Math.min(dp(maxWidthDp), Math.round(getResources().getDisplayMetrics().widthPixels * 0.86f));
+            int maxW = Math.min(dp(maxWidthDp), Math.round(getResources().getDisplayMetrics().widthPixels * 0.90f));
             dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            dialog.getWindow().setDimAmount(0.68f);
+            dialog.getWindow().setDimAmount(0.72f);
+            android.graphics.drawable.GradientDrawable frame = new android.graphics.drawable.GradientDrawable();
+            frame.setColor(0xF7141419);
+            frame.setCornerRadius(dp(20));
+            frame.setStroke(dp(1), 0xFF2C2C36);
+            dialog.getWindow().setBackgroundDrawable(frame);
             dialog.getWindow().setLayout(maxW, ViewGroup.LayoutParams.WRAP_CONTENT);
         }
     }
@@ -1522,14 +1694,28 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private void addPauseSectionLabel(LinearLayout sheet, String text, int topMarginDp) {
         TextView sectionLabel = new TextView(this);
         sectionLabel.setText(text);
-        sectionLabel.setTextColor(0xA6CFE3F5);
-        sectionLabel.setTextSize(10);
+        sectionLabel.setTextColor(0xFF7E7E8C);
+        sectionLabel.setTextSize(9.5f);
         sectionLabel.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-        sectionLabel.setLetterSpacing(0.12f);
+        sectionLabel.setLetterSpacing(0.14f);
+        MenuTypography.skip(sectionLabel);
         LinearLayout.LayoutParams sectionLp = new LinearLayout.LayoutParams(-2, -2);
         sectionLp.topMargin = dp(topMarginDp);
-        sectionLp.bottomMargin = dp(6);
+        sectionLp.bottomMargin = dp(7);
         sheet.addView(sectionLabel, sectionLp);
+    }
+
+    private void addPauseGridRow(LinearLayout parent, View left, View right, int topMarginDp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+        rowLp.topMargin = dp(topMarginDp);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(0, -1, 1f);
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(0, -1, 1f);
+        rLp.leftMargin = dp(8);
+        row.addView(left, lLp);
+        row.addView(right, rLp);
+        parent.addView(row, rowLp);
     }
 
     private void pauseMenu() {
@@ -1540,93 +1726,86 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         updateVirtualGamepadVisibility();
         sync();
         boolean highContrast = getSharedPreferences("config", 0).getBoolean("highContrastFocus", false);
-        int accent = RetroStationUI.retroAccentColor(this);
+        int accent = 0xFFF5F5F7;
 
         LinearLayout sheet = new LinearLayout(this);
         sheet.setOrientation(LinearLayout.VERTICAL);
         sheet.setPadding(dp(20), dp(18), dp(20), dp(16));
 
         String playedSuffix = (game != null && game.playTimeMs >= 5_000L)
-                ? " · PLAYED " + RetroLibrary.formatPlayTime(game.playTimeMs).toUpperCase(java.util.Locale.ROOT)
+                ? " · " + RetroLibrary.formatPlayTime(game.playTimeMs).toUpperCase(java.util.Locale.ROOT)
                 : "";
-        String eyebrowText = "RUDRA · " + (currentPlatform == null ? "RETRO" : currentPlatform.toUpperCase(java.util.Locale.ROOT)) + playedSuffix;
-        String titleText = game != null ? game.title() : (currentPlatform + " session");
+        String eyebrowText = (currentPlatform == null ? "RETRO" : currentPlatform.toUpperCase(java.util.Locale.ROOT)) + playedSuffix;
+        String titleText = game != null ? game.title() : (currentPlatform + " Session");
         sheet.addView(createPauseSheetHeader(eyebrowText, titleText, "PAUSED", accent),
                 new LinearLayout.LayoutParams(-1, -2));
 
-        // Row 1: Primary gameplay & save-state actions
-        LinearLayout primaryRow = new LinearLayout(this);
-        primaryRow.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams primaryRowLp = new LinearLayout.LayoutParams(-1, -2);
-        primaryRowLp.topMargin = dp(14);
-        View resumeTile = pauseActionTile("▶  Resume", true, accent, highContrast, this::resumeGame);
-        View quickSaveTile = pauseActionTile("Quick Save · S1", false, accent, highContrast, () -> save(0, false));
-        View saveTile = pauseActionTile("Save State", false, accent, highContrast, () -> slots(true));
-        View loadTile = pauseActionTile("Load State", false, accent, highContrast, () -> slots(false));
-        View[] primaryTiles = {resumeTile, quickSaveTile, saveTile, loadTile};
-        for (int i = 0; i < primaryTiles.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            primaryRow.addView(primaryTiles[i], lp);
-        }
-        sheet.addView(primaryRow, primaryRowLp);
+        // Primary matte-ivory Resume pill (unmistakable hierarchy, zero clutter)
+        View resumeTile = pauseActionTile("Resume Game", true, accent, highContrast, this::resumeGame);
+        LinearLayout.LayoutParams resumeLp = new LinearLayout.LayoutParams(-1, dp(46));
+        resumeLp.topMargin = dp(14);
+        sheet.addView(resumeTile, resumeLp);
 
-        // Row 2: Essential mid-game quick toggles only (progressive disclosure)
-        addPauseSectionLabel(sheet, "QUICK CONTROLS", 14);
-        LinearLayout quickRow = new LinearLayout(this);
-        quickRow.setOrientation(LinearLayout.HORIZONTAL);
-        View audioTile = pauseToggleTile("Audio", () -> muted ? "Muted" : "On", () -> !muted, accent, highContrast, () -> {
-            muted = !muted;
-            synchronized (nativeLock) {
-                if (isActiveNativeLocked()) RetroNativeBridge.nativeSetMuted(muted);
-            }
-        });
-        View speedTile = pauseToggleTile("Speed",
-                () -> speedMode == 1 ? "2× Fast" : speedMode == 2 ? "0.5× Slow" : "1× Normal",
-                () -> speedMode != 0, accent, highContrast, () -> {
-                    speedMode = (speedMode + 1) % 3;
-                    fastForward = speedMode == 1;
+        // Clean uniform 2-column grid (Analogue OS / Delta cadence, zero emojis)
+        addPauseSectionLabel(sheet, "SAVES & CONTROLS", 14);
+        addPauseGridRow(sheet,
+                pauseActionTile("Quick Save · S1", false, accent, highContrast, () -> save(0, false)),
+                pauseActionTile("Save / Load Slots", false, accent, highContrast, () -> slots(true)),
+                0);
+        addPauseGridRow(sheet,
+                pauseToggleTile("Speed",
+                        () -> speedMode == 1 ? "2×" : speedMode == 2 ? "0.5×" : "1×",
+                        () -> speedMode != 0, accent, highContrast, () -> {
+                            speedMode = (speedMode + 1) % 3;
+                            fastForward = speedMode == 1;
+                            synchronized (nativeLock) {
+                                if (isActiveNativeLocked()) {
+                                    RetroNativeBridge.nativeSetFastForward(fastForward);
+                                    RetroNativeBridge.nativeFlushAudio();
+                                }
+                            }
+                        }),
+                pauseToggleTile("Audio", () -> muted ? "Muted" : "On", () -> !muted, accent, highContrast, () -> {
+                    muted = !muted;
                     synchronized (nativeLock) {
-                        if (isActiveNativeLocked()) {
-                            RetroNativeBridge.nativeSetFastForward(fastForward);
-                            RetroNativeBridge.nativeFlushAudio();
-                        }
+                        if (isActiveNativeLocked()) RetroNativeBridge.nativeSetMuted(muted);
                     }
-                });
-        View rewindTile = pauseActionTile("◀◀ Rewind (" + rewindSecondsLabel() + ")", false, accent, highContrast, this::performRewind);
-        View qrTile = pauseActionTile("Gamepad QR", false, accent, highContrast, this::showControllerPairing);
-        View[] quickTiles = {audioTile, speedTile, rewindTile, qrTile};
-        for (int i = 0; i < quickTiles.length; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-            if (i > 0) lp.leftMargin = dp(8);
-            quickRow.addView(quickTiles[i], lp);
-        }
-        sheet.addView(quickRow, new LinearLayout.LayoutParams(-1, -2));
+                }),
+                8);
+        View rightTool = touchChromeEnabled
+                ? pauseActionTile("Edit Gamepad", false, accent, highContrast, this::startGamepadEditor)
+                : pauseActionTile("Gamepad QR", false, accent, highContrast, this::showControllerPairing);
+        addPauseGridRow(sheet,
+                pauseActionTile("Rewind · " + rewindSecondsLabel(), false, accent, highContrast, this::performRewind),
+                rightTool,
+                8);
 
-        // Row 3: Organized settings sub-menus (keeps pause screen calm & uncluttered)
         addPauseSectionLabel(sheet, "SETTINGS", 12);
-        LinearLayout settingsRow = new LinearLayout(this);
-        settingsRow.setOrientation(LinearLayout.HORIZONTAL);
-        View videoHub = pauseActionTile("Video & Display  ›", false, accent, highContrast, this::showPauseVideoMenu);
-        View controlsHub = pauseActionTile("Controls & Game  ›", false, accent, highContrast, this::showPauseControlsMenu);
-        settingsRow.addView(videoHub, new LinearLayout.LayoutParams(0, -2, 1f));
-        LinearLayout.LayoutParams ctrlHubLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        ctrlHubLp.leftMargin = dp(8);
-        settingsRow.addView(controlsHub, ctrlHubLp);
-        sheet.addView(settingsRow, new LinearLayout.LayoutParams(-1, -2));
+        addPauseGridRow(sheet,
+                pauseActionTile("Video & Display  ›", false, accent, highContrast, this::showPauseVideoMenu),
+                pauseActionTile("Controls & Game  ›", false, accent, highContrast, this::showPauseControlsMenu),
+                0);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
         footer.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(-1, -2);
         footerLp.topMargin = dp(14);
-        TextView hint = new TextView(this);
-        hint.setText("Press Back or B to resume");
-        hint.setTextColor(0xB3CFE3F5);
-        hint.setTextSize(12);
-        footer.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
-        View exitTile = pauseActionTile("Exit to library", false, 0xFFFF7D87, highContrast, this::finish);
-        footer.addView(exitTile, new LinearLayout.LayoutParams(-2, -2));
+        if (touchChromeEnabled) {
+            View qrLink = pauseActionTile("Phone QR", false, accent, highContrast, this::showControllerPairing);
+            footer.addView(qrLink, new LinearLayout.LayoutParams(-2, dp(38)));
+            View spacer = new View(this);
+            footer.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+        } else {
+            TextView hint = new TextView(this);
+            hint.setText("Press Back or B to resume");
+            hint.setTextColor(0xFF7E7E8C);
+            hint.setTextSize(11.5f);
+            MenuTypography.skip(hint);
+            footer.addView(hint, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        View exitTile = pauseActionTile("Exit Game", false, 0xFFF87171, highContrast, this::finish);
+        footer.addView(exitTile, new LinearLayout.LayoutParams(-2, dp(38)));
         sheet.addView(footer, footerLp);
 
         ScrollView scroller = new ScrollView(this);
@@ -1635,7 +1814,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         scroller.addView(sheet);
         AlertDialog dialog = DetoxDialogStyle.builder(this).setView(scroller).create();
         showMenu(dialog);
-        applyPauseDialogWindow(dialog, 560);
+        applyPauseDialogWindow(dialog, 488);
         resumeTile.post(resumeTile::requestFocus);
     }
 
@@ -1745,6 +1924,9 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 }
             }
         }));
+        if (virtualGamepad != null) {
+            virtualGamepad.setFastForwardActive(fastForward);
+        }
         items.add(pauseToggleTile("Face Buttons", () -> swapFaceButtons ? "Swap A/B·X/Y" : "Standard", () -> swapFaceButtons, accent, highContrast, () -> {
             swapFaceButtons = !swapFaceButtons;
             getSharedPreferences("config", 0).edit().putBoolean("retroSwapFaceButtons", swapFaceButtons).apply();
@@ -1756,6 +1938,53 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             getSharedPreferences("config", 0).edit().putBoolean("retroAutoResume", autoResume).apply();
             RetroInputIpc.sendPrefSync("config", "retroAutoResume", "bool", String.valueOf(autoResume));
         }));
+        items.add(pauseToggleTile("Auto-Save on Pause", () -> autoSaveOnPause ? "On" : "Off", () -> autoSaveOnPause, accent, highContrast, () -> {
+            autoSaveOnPause = !autoSaveOnPause;
+            getSharedPreferences("config", 0).edit().putBoolean("retroAutoSaveOnPause", autoSaveOnPause).apply();
+        }));
+        items.add(pauseToggleTile("Turbo A / B", () -> turboEnabled ? "On" : "Off", () -> turboEnabled, accent, highContrast, () -> {
+            turboEnabled = !turboEnabled;
+            getSharedPreferences("config", 0).edit().putBoolean("retroTurboAB", turboEnabled).apply();
+        }));
+        if (touchChromeEnabled && virtualGamepad != null) {
+            items.add(pauseToggleTile("Gamepad Skin",
+                    () -> RetroVirtualGamepadView.SKIN_LABELS[virtualGamepad.getSkinMode()],
+                    () -> virtualGamepad.getSkinMode() != RetroVirtualGamepadView.SKIN_DARK,
+                    accent, highContrast,
+                    () -> virtualGamepad.setSkinMode((virtualGamepad.getSkinMode() + 1) % 3)));
+            items.add(pauseToggleTile("Haptics",
+                    () -> RetroVirtualGamepadView.HAPTIC_LABELS[virtualGamepad.getHapticLevel()],
+                    () -> virtualGamepad.getHapticLevel() > 0,
+                    accent, highContrast,
+                    () -> virtualGamepad.setHapticLevel((virtualGamepad.getHapticLevel() + 1) % 4)));
+            items.add(pauseToggleTile("Button Click",
+                    () -> virtualGamepad.isClickSoundEnabled() ? "On" : "Off",
+                    () -> virtualGamepad.isClickSoundEnabled(),
+                    accent, highContrast,
+                    () -> virtualGamepad.setClickSoundEnabled(!virtualGamepad.isClickSoundEnabled())));
+            if (RetroVirtualGamepadView.isAnalogPlatform(currentPlatform)) {
+                items.add(pauseToggleTile("Left Stick",
+                        () -> virtualGamepad.isAnalogStickEnabled() ? "Analog Stick" : "D-Pad",
+                        () -> virtualGamepad.isAnalogStickEnabled(),
+                        accent, highContrast,
+                        () -> virtualGamepad.setAnalogStickEnabled(!virtualGamepad.isAnalogStickEnabled())));
+            }
+        }
+        items.add(pauseToggleTile("Game Profile",
+                () -> hasPerGameProfile(romHash) ? "Custom · Reset" : "Save This Game",
+                () -> hasPerGameProfile(romHash),
+                accent, highContrast,
+                () -> {
+                    if (hasPerGameProfile(romHash)) {
+                        clearPerGameProfile(romHash);
+                        Toast.makeText(this, "Cleared per-game settings", Toast.LENGTH_SHORT).show();
+                    } else {
+                        savePerGameProfile(romHash);
+                        Toast.makeText(this, "Saved aspect, filter & pad for this game", Toast.LENGTH_SHORT).show();
+                    }
+                }));
+        items.add(pauseActionTile("Export Save (.srm/.mcr)", false, accent, highContrast, this::startExportSave));
+        items.add(pauseActionTile("Import Save (.srm/.mcr)", false, accent, highContrast, this::startImportSave));
         if (!isDiscPlatform(currentPlatform) && !RetroEmulators.isArcadePlatform(currentPlatform)) {
             items.add(pauseToggleTile("Run-Ahead", () -> runAheadEnabled ? "1 Frame" : "Off", () -> runAheadEnabled, accent, highContrast, () -> {
                 runAheadEnabled = !runAheadEnabled;
@@ -1819,29 +2048,36 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         tile.setGravity(Gravity.CENTER);
         tile.setSingleLine(true);
         tile.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        tile.setTextSize(13);
+        tile.setTextSize(primary ? 14f : 12.5f);
         tile.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
-        tile.setPadding(dp(12), dp(11), dp(12), dp(11));
+        tile.setPadding(dp(14), dp(11), dp(14), dp(11));
         tile.setFocusable(true);
         tile.setClickable(true);
+        MenuTypography.skip(tile);
+        final boolean danger = !primary && accent == 0xFFF87171;
         Runnable style = () -> {
             boolean focused = tile.hasFocus();
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
             bg.setCornerRadius(dp(12));
-            if (focused) {
-                bg.setColor(primary ? ((accent & 0x00FFFFFF) | 0x66000000) : 0x42FFFFFF);
-                bg.setStroke(dp(highContrast ? 2 : 1), highContrast ? Color.WHITE : accent);
+            if (primary) {
+                bg.setColor(focused ? 0xFFFFFFFF : 0xFFF5F5F7);
+                bg.setStroke(dp(focused ? 2 : 0), 0xFFFFFFFF);
+                tile.setTextColor(0xFF0E0E10);
+            } else if (danger) {
+                bg.setColor(focused ? 0xFF471C22 : 0xFF281519);
+                bg.setStroke(dp(1), focused ? 0xFFF87171 : 0xFF4F242B);
+                tile.setTextColor(0xFFFCA5A5);
             } else {
-                bg.setColor(primary ? ((accent & 0x00FFFFFF) | 0x24000000) : 0x16FFFFFF);
-                bg.setStroke(dp(1), primary ? ((accent & 0x00FFFFFF) | 0x66000000) : 0x22FFFFFF);
+                bg.setColor(focused ? 0xFF34343F : 0xFF202028);
+                bg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFE5E5EC : 0xFF2E2E3A);
+                tile.setTextColor(focused ? 0xFFFFFFFF : 0xFFE8E8F0);
             }
             tile.setBackground(bg);
-            tile.setTextColor(focused || primary ? 0xFFF7FBFF : 0xFFD9E6F2);
         };
         style.run();
         tile.setOnFocusChangeListener((v, focused) -> {
             style.run();
-            v.animate().scaleX(focused ? 1.03f : 1f).scaleY(focused ? 1.03f : 1f).setDuration(90L).start();
+            v.animate().scaleX(focused ? 1.02f : 1f).scaleY(focused ? 1.02f : 1f).setDuration(90L).start();
         });
         tile.setOnClickListener(v -> onClick.run());
         tile.setOnKeyListener((v, keyCode, event) -> {
@@ -1861,23 +2097,25 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(13), dp(9), dp(11), dp(9));
+        card.setPadding(dp(13), dp(10), dp(10), dp(10));
         card.setFocusable(true);
         card.setClickable(true);
 
         TextView nameView = new TextView(this);
         nameView.setText(label);
-        nameView.setTextColor(0xFFDCE9F5);
-        nameView.setTextSize(13);
-        nameView.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        nameView.setTextColor(0xFFE8E8F0);
+        nameView.setTextSize(12.5f);
+        nameView.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         nameView.setSingleLine(true);
+        MenuTypography.skip(nameView);
         card.addView(nameView, new LinearLayout.LayoutParams(0, -2, 1f));
 
         TextView badge = new TextView(this);
-        badge.setTextSize(11);
+        badge.setTextSize(10.5f);
         badge.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
         badge.setSingleLine(true);
-        badge.setPadding(dp(9), dp(3), dp(9), dp(3));
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        MenuTypography.skip(badge);
         card.addView(badge, new LinearLayout.LayoutParams(-2, -2));
 
         Runnable refresh = () -> {
@@ -1885,17 +2123,16 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             boolean on = activeState.getAsBoolean();
             badge.setText(valueText.get());
             android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-            bg.setCornerRadius(dp(11));
-            bg.setColor(focused ? 0x38FFFFFF : Color.TRANSPARENT);
-            if (focused) bg.setStroke(dp(highContrast ? 2 : 1), highContrast ? Color.WHITE : accent);
+            bg.setCornerRadius(dp(12));
+            bg.setColor(focused ? 0xFF34343F : 0xFF202028);
+            bg.setStroke(dp(focused ? 2 : 1), focused ? 0xFFE5E5EC : 0xFF2E2E3A);
             card.setBackground(bg);
 
             android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
             badgeBg.setCornerRadius(dp(999));
-            badgeBg.setColor(on ? ((accent & 0x00FFFFFF) | 0x33000000) : 0x22FFFFFF);
-            badgeBg.setStroke(dp(1), on ? ((accent & 0x00FFFFFF) | 0x80000000) : 0x2EFFFFFF);
+            badgeBg.setColor(on ? 0xFFF5F5F7 : 0xFF2D2D38);
             badge.setBackground(badgeBg);
-            badge.setTextColor(on ? 0xFFEAFBFF : 0xFFAABCCB);
+            badge.setTextColor(on ? 0xFF0E0E10 : 0xFFA2A2B2);
         };
         refresh.run();
         card.setOnFocusChangeListener((v, focused) -> {
@@ -2222,6 +2459,30 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         } catch (Exception e) {
             Toast.makeText(this, "Quick state error: " + safe(e), Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void saveAutoStateLocked() {
+        try {
+            byte[] state = RetroNativeBridge.nativeSaveState();
+            if (state == null || state.length == 0 || state.length > MAX_STATE_BYTES) return;
+            java.io.ByteArrayOutputStream gzOut = new java.io.ByteArrayOutputStream(Math.min(state.length / 4, 512 * 1024));
+            try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(gzOut)) {
+                gz.write(state);
+            }
+            byte[] compressed = gzOut.toByteArray();
+            JSONObject document = new JSONObject()
+                    .put("format", stateFormat(currentPlatform))
+                    .put("core", coreId(currentPlatform, usingFba2012))
+                    .put("rom", romHash)
+                    .put("slot", 0)
+                    .put("stateGzip", Base64.encodeToString(compressed, Base64.NO_WRAP));
+            byte[] contents = document.toString().getBytes(StandardCharsets.UTF_8);
+            if (contents.length > MAX_STATE_FILE_BYTES) return;
+            AtomicFile target = stateFile(0);
+            FileOutputStream stream = null;
+            try { stream = target.startWrite(); stream.write(contents); target.finishWrite(stream); }
+            catch (Exception err) { if (stream != null) target.failWrite(stream); }
+        } catch (Exception ignored) { }
     }
 
     private void save(int slot) { save(slot, true); }
@@ -2848,11 +3109,15 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         stopRunner();
         pauseAudio();
         if (ready && !closed && !saveIo.isShutdown()) {
+            final boolean doAutoState = autoSaveOnPause && !fatalError && !isDiscPlatform(currentPlatform) && romHash != null;
             saveIo.execute(() -> {
                 synchronized (nativeLock) {
                     if (isActiveNativeLocked()) {
                         if (playStation) flushMemoryCard();
                         else flushSaveRam();
+                        if (doAutoState) {
+                            saveAutoStateLocked();
+                        }
                     }
                 }
             });
@@ -3011,9 +3276,138 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         super.onDestroy();
     }
 
+    private boolean hasPerGameProfile(String hash) {
+        return hash != null && getSharedPreferences("detox_retro_per_game", 0).getBoolean("pg." + hash + ".active", false);
+    }
+
+    private void savePerGameProfile(String hash) {
+        if (hash == null || hash.isEmpty()) return;
+        android.content.SharedPreferences.Editor ed = getSharedPreferences("detox_retro_per_game", 0).edit()
+                .putBoolean("pg." + hash + ".active", true)
+                .putBoolean("pg." + hash + ".fill", fillScreen)
+                .putInt("pg." + hash + ".filter", displayFilter);
+        if (virtualGamepad != null) {
+            ed.putInt("pg." + hash + ".skin", virtualGamepad.getSkinMode())
+              .putBoolean("pg." + hash + ".stick", virtualGamepad.isAnalogStickEnabled());
+        }
+        ed.apply();
+    }
+
+    private void clearPerGameProfile(String hash) {
+        if (hash == null || hash.isEmpty()) return;
+        String p = "pg." + hash + ".";
+        getSharedPreferences("detox_retro_per_game", 0).edit()
+                .remove(p + "active").remove(p + "fill").remove(p + "filter")
+                .remove(p + "skin").remove(p + "stick").apply();
+    }
+
+    private void applyPerGameProfileIfSaved(String hash) {
+        if (!hasPerGameProfile(hash)) return;
+        android.content.SharedPreferences pg = getSharedPreferences("detox_retro_per_game", 0);
+        String p = "pg." + hash + ".";
+        fillScreen = pg.getBoolean(p + "fill", fillScreen);
+        displayFilter = pg.getInt(p + "filter", displayFilter);
+        final int skin = pg.getInt(p + "skin", -1);
+        final boolean stick = pg.getBoolean(p + "stick", false);
+        ui.post(() -> {
+            if (gameView != null) {
+                gameView.setFillScreen(fillScreen);
+                gameView.setDisplayFilter(displayFilter);
+            }
+            if (virtualGamepad != null) {
+                if (skin >= 0) virtualGamepad.setSkinMode(skin);
+                virtualGamepad.setAnalogStickEnabled(stick);
+            }
+        });
+    }
+
+    private void startExportSave() {
+        if (romHash == null || romHash.isEmpty()) { Toast.makeText(this, "No active save yet", Toast.LENGTH_SHORT).show(); return; }
+        String ext = playStation ? ".mcr" : ".srm";
+        String base = (game != null ? game.title() : currentPlatform).replaceAll("[^A-Za-z0-9._-]+", "_");
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream")
+                    .putExtra(Intent.EXTRA_TITLE, base + ext);
+            startActivityForResult(intent, REQ_EXPORT_SAVE);
+        } catch (RuntimeException err) {
+            Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startImportSave() {
+        if (romHash == null || romHash.isEmpty()) { Toast.makeText(this, "No active game", Toast.LENGTH_SHORT).show(); return; }
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*");
+            startActivityForResult(intent, REQ_IMPORT_SAVE);
+        } catch (RuntimeException err) {
+            Toast.makeText(this, "File picker unavailable", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (resultCode != RESULT_OK || data == null || data.getData() == null || romHash == null) return;
+        final android.net.Uri uri = data.getData();
+        if (requestCode == REQ_EXPORT_SAVE) {
+            saveIo.execute(() -> {
+                try {
+                    byte[] bytes;
+                    synchronized (nativeLock) {
+                        if (!isActiveNativeLocked()) throw new IOException("Game not running");
+                        bytes = playStation ? RetroNativeBridge.nativeReadMemoryCard() : RetroNativeBridge.nativeReadSaveRam();
+                    }
+                    if (bytes == null || bytes.length == 0) throw new IOException("No battery save data found");
+                    try (java.io.OutputStream out = getContentResolver().openOutputStream(uri)) {
+                        if (out == null) throw new IOException("Could not open destination");
+                        out.write(bytes);
+                    }
+                    ui.post(() -> Toast.makeText(this, "Save exported (" + (bytes.length / 1024) + " KB)", Toast.LENGTH_SHORT).show());
+                } catch (Exception err) {
+                    ui.post(() -> Toast.makeText(this, "Export failed: " + err.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            });
+        } else if (requestCode == REQ_IMPORT_SAVE) {
+            saveIo.execute(() -> {
+                try {
+                    byte[] bytes;
+                    try (InputStream in = getContentResolver().openInputStream(uri)) {
+                        if (in == null) throw new IOException("Could not open save file");
+                        java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                        byte[] buf = new byte[16384];
+                        int n, total = 0;
+                        while ((n = in.read(buf)) > 0) {
+                            total += n;
+                            if (total > 8 * 1024 * 1024) throw new IOException("Save file too large");
+                            bos.write(buf, 0, n);
+                        }
+                        bytes = bos.toByteArray();
+                    }
+                    boolean ok;
+                    synchronized (nativeLock) {
+                        if (!isActiveNativeLocked()) throw new IOException("Game not running");
+                        ok = playStation ? RetroNativeBridge.nativeWriteMemoryCard(bytes) : RetroNativeBridge.nativeWriteSaveRam(bytes);
+                    }
+                    ui.post(() -> Toast.makeText(this, ok ? "Save imported!" : "Core rejected save file", Toast.LENGTH_SHORT).show());
+                } catch (Exception err) {
+                    ui.post(() -> Toast.makeText(this, "Import failed: " + err.getMessage(), Toast.LENGTH_SHORT).show());
+                }
+            });
+        }
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
         if (menu != null && menu.isShowing()) return super.dispatchKeyEvent(event);
+        if (editingGamepad) {
+            if (code == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_UP) {
+                resumeGame();
+            }
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_BUTTON_MODE) {
             if (event.getAction() == KeyEvent.ACTION_UP) {
                 if (ready) pauseMenu(); else finish();
