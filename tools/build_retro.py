@@ -16,6 +16,7 @@ Flags:
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -103,12 +104,21 @@ def compile_bridge(ndk, native_out, libretro_inc):
         print(f'NATIVE_OK: {abi}/librudraretro.so ({out_so.stat().st_size:,} B)')
 
 
+def read_version_name():
+    manifest = (ROOT / 'AndroidManifest.xml').read_text(encoding='utf-8')
+    match = re.search(r'android:versionName="([^"]+)"', manifest)
+    if not match:
+        raise SystemExit('ERROR: Could not read android:versionName from AndroidManifest.xml.')
+    return match.group(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description='Build standalone Rudra Retro TV APK.')
     parser.add_argument('--unsigned', action='store_true', help='Produce an unsigned aligned APK.')
     parser.add_argument('--prebuilt-dir', type=Path, default=ROOT / 'prebuilt-libs',
                         help='Folder containing arm64-v8a/ and armeabi-v7a/ libretro .so cores.')
     args = parser.parse_args()
+    version_name = read_version_name()
 
     jdk = resolve_jdk()
     sdk = resolve_sdk()
@@ -203,7 +213,7 @@ def main():
     run([zipalign, '-f', '-p', '4', unsigned, aligned])
 
     if args.unsigned:
-        out_apk = out_dir / 'Rudra-Retro-1.0.1-unsigned.apk'
+        out_apk = out_dir / f'Rudra-Retro-{version_name}-unsigned.apk'
         shutil.copy2(aligned, out_apk)
         run([zipalign, '-c', '-p', '4', out_apk])
         print(f'BUILT_UNSIGNED_OK: {out_apk} ({out_apk.stat().st_size:,} bytes)')
@@ -220,7 +230,7 @@ def main():
         ks = ROOT / 'signing' / 'rudra-retro-debug.keystore'
         ensure_debug_keystore(jdk, ks, alias, password)
 
-    out_apk = out_dir / 'Rudra-Retro-1.0.1-release.apk'
+    out_apk = out_dir / f'Rudra-Retro-{version_name}-release.apk'
     env['RUDRA_KS_PASS'] = password
     run([
         java, '-jar', apksigner_jar, 'sign', '--ks', ks,

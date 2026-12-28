@@ -2,7 +2,10 @@ package com.rudra.retro;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.UiModeManager;
 import android.content.Context;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.hardware.input.InputManager;
@@ -28,6 +31,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import org.json.JSONObject;
@@ -84,6 +88,12 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private RetroLibrary library;
     private RetroLibrary.Game game;
     private RetroGameView gameView;
+    private RetroVirtualGamepadView virtualGamepad;
+    private boolean touchChromeEnabled;
+    private boolean virtualGamepadManualShow;
+    private boolean autoHideNoticeShown;
+    private volatile boolean remoteAutoHidePosted;
+    private int safeLeft, safeTop, safeRight, safeBottom;
     private TextView status;
     private LinearLayout loadingOverlay;
     private RetroLaunchIndicator launchIndicator;
@@ -166,9 +176,12 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         root.setFocusableInTouchMode(false);
         root.requestFocus();
         android.content.SharedPreferences cfg = getSharedPreferences("config", 0);
+        touchChromeEnabled = hasTouchscreenHardware() && !isTelevisionDevice();
         displayFilter = smartSafeMode ? RetroGameView.DISPLAY_OFF
                 : cfg.getInt("retroDisplayFilter", cfg.getBoolean("retroCrtScanlines", false) ? RetroGameView.DISPLAY_CRT : RetroGameView.DISPLAY_OFF);
-        bezelMode = cfg.getInt("retroBezelMode", RetroGameView.BEZEL_FRAME);
+        bezelMode = touchChromeEnabled
+                ? cfg.getInt("retroMobileBezelMode", RetroGameView.BEZEL_OFF)
+                : cfg.getInt("retroBezelMode", RetroGameView.BEZEL_FRAME);
         smoothFilter = !smartSafeMode && cfg.getBoolean("retroSmoothFilter", false);
         if (smartSafeMode) android.widget.Toast.makeText(this, "Safe mode active for smooth play", android.widget.Toast.LENGTH_SHORT).show();
         autoResume = cfg.getBoolean("retroAutoResume", true);
@@ -178,10 +191,32 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         muted = cfg.getBoolean("retroStartMuted", false);
         audioVolume = Math.max(10, Math.min(100, cfg.getInt("retroAudioVolume", 85))) / 100f;
         gameView = new RetroGameView(this);
+        gameView.setBackdropColor(touchChromeEnabled ? 0xFF111115 : Color.BLACK);
+        gameView.setBezelSeamColor(touchChromeEnabled ? 0xFF26262E : 0);
         gameView.setDisplayFilter(displayFilter);
         gameView.setBezelMode(bezelMode);
         gameView.setSmoothFilter(smoothFilter);
         root.addView(gameView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        virtualGamepad = new RetroVirtualGamepadView(this, new RetroVirtualGamepadView.Listener() {
+            @Override public void onPadMaskChanged(int mask) {
+                RetroInputHub.setVirtualMask(mask);
+            }
+            @Override public void onMenuRequested() {
+                if (!closed && resumed) {
+                    if (ready) pauseMenu(); else finish();
+                }
+            }
+            @Override public void onControlsVisibilityChanged(boolean visible) {
+                virtualGamepadManualShow = visible;
+                if (!visible) RetroInputHub.clearVirtualInput();
+                updateHudInsets();
+            }
+        });
+        virtualGamepad.setAccentColor(RetroStationUI.retroAccentColor(this));
+        virtualGamepad.setControlsVisible(touchChromeEnabled && !hasConnectedHardwareGamepad(), false);
+        virtualGamepad.setVisibility(View.GONE);
+        root.addView(virtualGamepad, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         fpsHudOverlay = new TextView(this);
         fpsHudOverlay.setTextColor(0xFF9FE8EF);
@@ -248,6 +283,23 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 motionPrefs.getInt("launcherAnimationMode",0),Build.VERSION.SDK_INT<26
                         ||android.animation.ValueAnimator.areAnimatorsEnabled()));
         setContentView(root);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 28 && insets != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                if (cutout != null) {
+                    safeLeft = cutout.getSafeInsetLeft();
+                    safeTop = cutout.getSafeInsetTop();
+                    safeRight = cutout.getSafeInsetRight();
+                    safeBottom = cutout.getSafeInsetBottom();
+                } else {
+                    safeLeft = safeTop = safeRight = safeBottom = 0;
+                }
+                if (virtualGamepad != null) virtualGamepad.setSafeInsets(safeLeft, safeTop, safeRight, safeBottom);
+                updateHudInsets();
+            }
+            return insets;
+        });
+        if (Build.VERSION.SDK_INT >= 20) root.requestApplyInsets();
 
         inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         RetroInputIpc.ensureRetroListener();
@@ -258,6 +310,13 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private void configureImmersiveWindow() {
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                getWindow().setAttributes(lp);
+            }
+        }
         View decor = getWindow().getDecorView();
         decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
@@ -265,6 +324,87 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 | View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
                 | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    private boolean isTelevisionDevice() {
+        UiModeManager uiMode = (UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+        return uiMode != null && uiMode.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+    }
+
+    private boolean hasTouchscreenHardware() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN);
+    }
+
+    private boolean hasConnectedHardwareGamepad() {
+        int[] ids = InputDevice.getDeviceIds();
+        if (ids == null) return false;
+        for (int id : ids) {
+            InputDevice dev = InputDevice.getDevice(id);
+            if (dev == null || dev.isVirtual()) continue;
+            int src = dev.getSources();
+            if ((src & InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD) {
+                return true;
+            }
+            if ((src & InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
+                    && (src & InputDevice.SOURCE_CLASS_JOYSTICK) != 0
+                    && dev.getMotionRange(MotionEvent.AXIS_X) != null
+                    && dev.getMotionRange(MotionEvent.AXIS_Y) != null) {
+                String name = dev.getName() == null ? "" : dev.getName().toLowerCase(java.util.Locale.ROOT);
+                if (!name.contains("sensor") && !name.contains("accel") && !name.contains("gyro")) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void updateHudInsets() {
+        if (fpsHudOverlay != null && fpsHudOverlay.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) fpsHudOverlay.getLayoutParams();
+            boolean padShown = virtualGamepad != null && virtualGamepad.getVisibility() == View.VISIBLE
+                    && virtualGamepad.areControlsVisible();
+            boolean hasShoulderRow = padShown && (
+                    "PlayStation".equals(currentPlatform) || "SNES".equals(currentPlatform)
+                    || "GBA".equals(currentPlatform) || "Genesis".equals(currentPlatform)
+                    || "Sega CD".equals(currentPlatform) || RetroEmulators.isArcadePlatform(currentPlatform));
+            int topOffset = touchChromeEnabled
+                    ? (hasShoulderRow ? ("PlayStation".equals(currentPlatform) ? dp(118) : dp(86)) : dp(46))
+                    : dp(14);
+            lp.leftMargin = safeLeft + dp(14);
+            lp.topMargin = safeTop + topOffset;
+            fpsHudOverlay.setLayoutParams(lp);
+        }
+        if (raToastOverlay != null && raToastOverlay.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raToastOverlay.getLayoutParams();
+            lp.rightMargin = safeRight + dp(20);
+            lp.topMargin = safeTop + dp(18);
+            raToastOverlay.setLayoutParams(lp);
+        }
+    }
+
+    private void updateVirtualGamepadVisibility() {
+        if (virtualGamepad == null) return;
+        boolean showChrome = touchChromeEnabled && firstFramePresented && !pausedMenu && pendingError == null && !closed;
+        if (!showChrome) {
+            virtualGamepad.resetInputState();
+            RetroInputHub.clearVirtualInput();
+            virtualGamepad.setVisibility(View.GONE);
+        } else {
+            virtualGamepad.setVisibility(View.VISIBLE);
+        }
+        updateHudInsets();
+    }
+
+    private void autoHideVirtualGamepad(String message) {
+        if (!touchChromeEnabled || virtualGamepad == null || !virtualGamepad.areControlsVisible()) return;
+        if (virtualGamepadManualShow) return;
+        virtualGamepad.setControlsVisible(false, true);
+        RetroInputHub.clearVirtualInput();
+        updateHudInsets();
+        if (!autoHideNoticeShown && !closed && resumed) {
+            autoHideNoticeShown = true;
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void applyRetroPrefsSnapshot(android.content.Intent intent) {
@@ -494,10 +634,16 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 fps = rate;
                 audioRate = sampleRate;
                 customRemap = RetroRemapPolicy.loadKeyToRetroMap(this, currentPlatform);
-                fillScreen = RetroEmulatorSettings.fillScreen(this, currentPlatform);
+                fillScreen = RetroEmulatorSettings.fillScreen(this, currentPlatform, !touchChromeEnabled);
+                float aspect = platformAspectRatio(currentPlatform);
                 gameView.setPlatform(currentPlatform);
                 gameView.setFillScreen(fillScreen);
-                gameView.setAspectRatio(platformAspectRatio(currentPlatform));
+                gameView.setAspectRatio(aspect);
+                if (virtualGamepad != null) {
+                    virtualGamepad.setAccentColor(RetroStationUI.retroAccentColor(this));
+                    virtualGamepad.setGameArea(fillScreen, aspect);
+                    virtualGamepad.setPlatform(currentPlatform);
+                }
                 ready = true;
                 startPlayTimer();
         if (raSessionActive) { ui.removeCallbacks(raPingTask); ui.postDelayed(raPingTask, RA_PING_INTERVAL_MS); }
@@ -962,6 +1108,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private void hideLaunchOverlay(){
         if(launchIndicator!=null)launchIndicator.setRunning(false);
         if(loadingOverlay!=null)loadingOverlay.setVisibility(View.GONE);
+        updateVirtualGamepadVisibility();
     }
 
     private synchronized void startRunner() {
@@ -981,8 +1128,17 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     long step = mode == 1 ? Math.max(1L, period / 2L) : mode == 2 ? period * 2L : period;
                     target += step;
                     long now = SystemClock.elapsedRealtime();
-                    int one = RetroInputHub.PADS.mask(1, now) | RetroInputHub.remoteMask(1);
+                    int one = RetroInputHub.PADS.mask(1, now) | RetroInputHub.remoteMask(1) | RetroInputHub.consumeVirtualMask(now);
                     int two = RetroInputHub.PADS.mask(2, now) | RetroInputHub.remoteMask(2);
+                    if (touchChromeEnabled && !remoteAutoHidePosted
+                            && virtualGamepad != null && virtualGamepad.areControlsVisible()
+                            && !virtualGamepadManualShow && RetroInputHub.hasActiveRemoteInput()) {
+                        remoteAutoHidePosted = true;
+                        ui.post(() -> {
+                            remoteAutoHidePosted = false;
+                            autoHideVirtualGamepad("Phone gamepad active · Tap PAD to show touch controls");
+                        });
+                    }
                     int size;
                     synchronized (nativeLock) {
                         if (!runnerOn || closed || !isActiveNativeLocked()) break;
@@ -1303,6 +1459,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         if (menu != null) { CompanionInput.clearDialog(menu); menu.dismiss(); menu = null; }
         pendingError = null;
         pausedMenu = false;
+        updateVirtualGamepadVisibility();
         startPlayTimer();
         if (raSessionActive) { ui.removeCallbacks(raPingTask); ui.postDelayed(raPingTask, RA_PING_INTERVAL_MS); }
         if (gameView != null) {
@@ -1380,6 +1537,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         recordPlayTime();
         pausedMenu = true;
         clearPhysical();
+        updateVirtualGamepadVisibility();
         sync();
         boolean highContrast = getSharedPreferences("config", 0).getBoolean("highContrastFocus", false);
         int accent = RetroStationUI.retroAccentColor(this);
@@ -1471,7 +1629,11 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         footer.addView(exitTile, new LinearLayout.LayoutParams(-2, -2));
         sheet.addView(footer, footerLp);
 
-        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(sheet).create();
+        ScrollView scroller = new ScrollView(this);
+        scroller.setVerticalScrollBarEnabled(false);
+        scroller.setFillViewport(false);
+        scroller.addView(sheet);
+        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(scroller).create();
         showMenu(dialog);
         applyPauseDialogWindow(dialog, 560);
         resumeTile.post(resumeTile::requestFocus);
@@ -1488,12 +1650,16 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 new LinearLayout.LayoutParams(-1, -2));
 
         View[] items = {
-                pauseToggleTile("Aspect Ratio", () -> fillScreen ? "Fill TV" : platformAspectLabel(currentPlatform), () -> fillScreen, accent, highContrast, () -> {
+                pauseToggleTile("Aspect Ratio", () -> fillScreen ? (touchChromeEnabled ? "Fill Screen" : "Fill TV") : platformAspectLabel(currentPlatform), () -> fillScreen, accent, highContrast, () -> {
                     fillScreen = !fillScreen;
                     RetroEmulatorSettings.saveFillScreen(this, currentPlatform, fillScreen);
                     RetroInputIpc.sendPrefSync("detox_retro_emulators", displayFillKey(currentPlatform), "bool", String.valueOf(fillScreen));
-                    gameView.setAspectRatio(platformAspectRatio(currentPlatform));
+                    float nextAspect = platformAspectRatio(currentPlatform);
+                    gameView.setAspectRatio(nextAspect);
                     gameView.setFillScreen(fillScreen);
+                    if (virtualGamepad != null) {
+                        virtualGamepad.setGameArea(fillScreen, nextAspect);
+                    }
                 }),
                 pauseToggleTile("Picture Filter", () -> smoothFilter ? "Smooth" : "Sharp", () -> smoothFilter, accent, highContrast, () -> {
                     smoothFilter = !smoothFilter;
@@ -1519,8 +1685,9 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                                 : bezelMode == RetroGameView.BEZEL_GLOW ? "Ambient Glow" : "Off",
                         () -> bezelMode != RetroGameView.BEZEL_OFF, accent, highContrast, () -> {
                             bezelMode = (bezelMode + 1) % 3;
-                            getSharedPreferences("config", 0).edit().putInt("retroBezelMode", bezelMode).apply();
-                            RetroInputIpc.sendPrefSync("config", "retroBezelMode", "int", String.valueOf(bezelMode));
+                            String bezelPrefKey = touchChromeEnabled ? "retroMobileBezelMode" : "retroBezelMode";
+                            getSharedPreferences("config", 0).edit().putInt(bezelPrefKey, bezelMode).apply();
+                            RetroInputIpc.sendPrefSync("config", bezelPrefKey, "int", String.valueOf(bezelMode));
                             gameView.setBezelMode(bezelMode);
                         }),
                 pauseToggleTile("FPS HUD", () -> showFpsHud ? "On" : "Off", () -> showFpsHud, accent, highContrast, () -> {
@@ -1548,7 +1715,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         footer.addView(backTile, new LinearLayout.LayoutParams(-2, -2));
         sheet.addView(footer, footerLp);
 
-        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(sheet).create();
+        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(wrapScrollSheet(sheet)).create();
         showMenu(dialog, true, null, this::pauseMenu);
         applyPauseDialogWindow(dialog, 460);
         items[0].post(items[0]::requestFocus);
@@ -1632,10 +1799,18 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         footer.addView(backTile, new LinearLayout.LayoutParams(-2, -2));
         sheet.addView(footer, footerLp);
 
-        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(sheet).create();
+        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(wrapScrollSheet(sheet)).create();
         showMenu(dialog, true, null, this::pauseMenu);
         applyPauseDialogWindow(dialog, 460);
         items.get(0).post(items.get(0)::requestFocus);
+    }
+
+    private ScrollView wrapScrollSheet(LinearLayout sheet) {
+        ScrollView scroller = new ScrollView(this);
+        scroller.setVerticalScrollBarEnabled(false);
+        scroller.setFillViewport(false);
+        scroller.addView(sheet);
+        return scroller;
     }
 
     private View pauseActionTile(String label, boolean primary, int accent, boolean highContrast, Runnable onClick) {
@@ -2474,6 +2649,9 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             RetroInputHub.setPhysicalControllersPresent(devices.size(), physicalSlotMask());
         }
         int mask = (keys.containsKey(device) ? keys.get(device) : 0) | (axes.containsKey(device) ? axes.get(device) : 0);
+        if (mask != 0 && touchChromeEnabled) {
+            autoHideVirtualGamepad("Controller detected · Tap PAD to show touch controls");
+        }
         boolean combo = (mask & 12) == 12;
         if (combo && !selectStartHeld && resumed && !closed && !pausedMenu) {
             selectStartHeld = true;
@@ -2488,6 +2666,8 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         for (String owner : devices.values()) RetroInputHub.PADS.release(owner);
         devices.clear(); keys.clear(); axes.clear();
         selectStartHeld = false;
+        if (virtualGamepad != null) virtualGamepad.resetInputState();
+        RetroInputHub.clearVirtualInput();
         synchronized (analogLock) {
             for (int i = 0; i < physAnalog.length; i++) java.util.Arrays.fill(physAnalog[i], 0);
         }
@@ -2894,6 +3074,12 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     physAnalog[port][1] = scaleAxis(ly);
                     physAnalog[port][2] = scaleAxis(rx);
                     physAnalog[port][3] = scaleAxis(ry);
+                    if (touchChromeEnabled && (Math.abs(physAnalog[port][0]) > 6500
+                            || Math.abs(physAnalog[port][1]) > 6500
+                            || Math.abs(physAnalog[port][2]) > 6500
+                            || Math.abs(physAnalog[port][3]) > 6500)) {
+                        autoHideVirtualGamepad("Controller detected · Tap PAD to show touch controls");
+                    }
                 }
             }
             return true;

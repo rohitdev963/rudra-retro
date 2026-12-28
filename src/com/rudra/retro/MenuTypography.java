@@ -90,6 +90,7 @@ final class MenuTypography {
   else refresh(view);
  }
  static void refresh(TextView view){
+  if(skipped(view))return;
   Style style=TEXT.get(view);if(style==null)return;
   view.setTextSize(TypedValue.COMPLEX_UNIT_PX,style.basePx*scale(view.getContext()));
   view.setTypeface(typeface(view.getContext(),fontKey(view.getContext()),style.heading?Typeface.BOLD:Typeface.NORMAL));
@@ -109,8 +110,12 @@ final class MenuTypography {
    style.rainbow=true;
   }else{view.getPaint().setShader(null);style.rainbow=false;style.shaderWidth=-1;}
  }
+ private static final int TAG_SKIP_TYPO=0x4D544E43;
+ static void skip(View view){if(view!=null)view.setTag(TAG_SKIP_TYPO,Boolean.TRUE);}
+ static boolean skipped(View view){return view!=null&&Boolean.TRUE.equals(view.getTag(TAG_SKIP_TYPO));}
  static void tree(View root){tree(root,false);}
  static void tree(View root,boolean scaledFactory){
+  if(skipped(root))return;
   if(root instanceof TextView){TextView text=(TextView)root;if(managed(text))refresh(text);else if(scaledFactory)adoptScaled(text,false);else adopt(text);}
   if(root instanceof android.widget.AbsListView){
    android.widget.AbsListView list=(android.widget.AbsListView)root;

@@ -209,7 +209,11 @@ final class RetroEmulatorSettings {
     }
 
     static boolean fillScreen(Context context, String platform) {
-        return preferences(context).getBoolean(displayKey(platform), true);
+        return fillScreen(context, platform, true);
+    }
+
+    static boolean fillScreen(Context context, String platform, boolean defaultFill) {
+        return preferences(context).getBoolean(displayKey(platform), defaultFill);
     }
 
     static void saveFillScreen(Context context, String platform, boolean fill) {

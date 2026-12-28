@@ -52,6 +52,9 @@ final class RetroGameView extends View {
     private volatile int displayFilter = DISPLAY_OFF;
     private volatile int bezelMode = BEZEL_FRAME;
     private volatile int rotation;
+    private volatile int backdropColor = Color.BLACK;
+    private volatile int bezelSeamColor;
+    private final float density;
     private volatile String platform = "";
     private volatile String platformUpper = "RETRO";
     private volatile boolean smoothFilter;
@@ -63,6 +66,7 @@ final class RetroGameView extends View {
 
     RetroGameView(Context context) {
         super(context);
+        this.density = context.getResources().getDisplayMetrics().density;
         paint.setFilterBitmap(false);
         paint.setDither(false);
         ensureScanlineShader();
@@ -217,6 +221,18 @@ final class RetroGameView extends View {
         postInvalidateOnAnimation();
     }
 
+    void setBackdropColor(int color) {
+        if (backdropColor == color) return;
+        backdropColor = color;
+        postInvalidateOnAnimation();
+    }
+
+    void setBezelSeamColor(int color) {
+        if (bezelSeamColor == color) return;
+        bezelSeamColor = color;
+        postInvalidateOnAnimation();
+    }
+
     void setDisplayFilter(int mode) {
         int clamped = Math.max(DISPLAY_OFF, Math.min(DISPLAY_LCD, mode));
         if (displayFilter == clamped) return;
@@ -343,7 +359,7 @@ final class RetroGameView extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        canvas.drawColor(Color.BLACK);
+        canvas.drawColor(backdropColor);
         final Bitmap frame;
         final int fw;
         final int fh;
@@ -376,6 +392,15 @@ final class RetroGameView extends View {
         source.set(0, 0, fw, fh);
         if (!fillScreen && bezelMode != BEZEL_OFF && (destination.left > 2f || destination.top > 2f)) {
             drawBezel(canvas, frame, fw, fh);
+        } else if (!fillScreen && bezelSeamColor != 0 && destination.left > 1f) {
+            float seamW = Math.max(1f, density);
+            bezelPaint.setShader(null);
+            bezelPaint.setStyle(Paint.Style.STROKE);
+            bezelPaint.setStrokeWidth(seamW);
+            bezelPaint.setColor(bezelSeamColor);
+            canvas.drawLine(destination.left - seamW * 0.5f, destination.top, destination.left - seamW * 0.5f, destination.bottom, bezelPaint);
+            canvas.drawLine(destination.right + seamW * 0.5f, destination.top, destination.right + seamW * 0.5f, destination.bottom, bezelPaint);
+            bezelPaint.setStyle(Paint.Style.FILL);
         }
         if (rot == 0) {
             canvas.drawBitmap(frame, source, destination, paint);

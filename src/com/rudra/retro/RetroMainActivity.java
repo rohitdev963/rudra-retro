@@ -9,12 +9,15 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -31,7 +34,14 @@ public final class RetroMainActivity extends Activity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Window w = getWindow();
-        if (w != null) w.setBackgroundDrawable(new ColorDrawable(0xFF060A12));
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(0xFF0D0D0F));
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                w.setAttributes(lp);
+            }
+        }
 
         // Seed standalone defaults so Retro Station is active immediately on first launch.
         SharedPreferences cfg = getSharedPreferences("config", 0);
@@ -56,9 +66,7 @@ public final class RetroMainActivity extends Activity {
     private View buildLandingView() {
         float d = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
-        root.setBackground(new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF0D1426, 0xFF060A12, 0xFF090512}));
+        root.setBackgroundColor(0xFF0D0D0F);
 
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
@@ -104,7 +112,7 @@ public final class RetroMainActivity extends Activity {
             stack.addView(title);
         }
         brand.addView(stack);
-        center.addView(brand);
+        center.addView(brand, new LinearLayout.LayoutParams(-2, -2));
 
         statusLine = new TextView(this);
         statusLine.setTextColor(0xFFB4C8DE);
@@ -115,6 +123,9 @@ public final class RetroMainActivity extends Activity {
         sp.bottomMargin = Math.round(26 * d);
         center.addView(statusLine, sp);
 
+        HorizontalScrollView buttonScroller = new HorizontalScrollView(this);
+        buttonScroller.setHorizontalScrollBarEnabled(false);
+        buttonScroller.setFillViewport(true);
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
         buttons.setGravity(Gravity.CENTER);
@@ -137,7 +148,8 @@ public final class RetroMainActivity extends Activity {
         TextView diagBtn = makePill("Diagnostics", false, d, () -> RetroStationWatchdog.showDiagnosticsDialog(this));
         buttons.addView(diagBtn);
 
-        center.addView(buttons);
+        buttonScroller.addView(buttons, new HorizontalScrollView.LayoutParams(-1, -2));
+        center.addView(buttonScroller, new LinearLayout.LayoutParams(-1, -2));
 
         TextView foot = new TextView(this);
         foot.setText("BYO ROMs · NES · SNES · GB/GBC/GBA · Genesis/SMS/GG · Arcade · PlayStation");
@@ -148,7 +160,19 @@ public final class RetroMainActivity extends Activity {
         fp.topMargin = Math.round(22 * d);
         center.addView(foot, fp);
 
-        root.addView(center, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+        root.addView(center, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            if (Build.VERSION.SDK_INT >= 28 && insets != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                int l = cutout != null ? cutout.getSafeInsetLeft() : 0;
+                int t = cutout != null ? cutout.getSafeInsetTop() : 0;
+                int r = cutout != null ? cutout.getSafeInsetRight() : 0;
+                int b = cutout != null ? cutout.getSafeInsetBottom() : 0;
+                v.setPadding(l, t, r, b);
+            }
+            return insets;
+        });
+        if (Build.VERSION.SDK_INT >= 20) root.requestApplyInsets();
         openBtn.requestFocus();
         return root;
     }
@@ -162,6 +186,7 @@ public final class RetroMainActivity extends Activity {
         btn.setSingleLine(true);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        btn.setMinHeight(Math.round(44 * d));
         btn.setPadding(Math.round(22 * d), Math.round(12 * d), Math.round(22 * d), Math.round(12 * d));
         applyPillStyle(btn, primary, false, d);
         btn.setOnFocusChangeListener((v, focused) -> {

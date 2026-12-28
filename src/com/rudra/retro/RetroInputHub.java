@@ -31,6 +31,10 @@ final class RetroInputHub {
     }
 
     static final RetroPadState PADS = new RetroPadState();
+    static final RetroPadState VIRTUAL_PAD = new RetroPadState();
+    private static final String VIRTUAL_OWNER = "virtual:p1";
+    private static long virtualSeq;
+    private static int virtualLastMask;
     private static volatile boolean playing;
     private static volatile boolean activeFromRemote;
     private static final AtomicBoolean pauseRequested = new AtomicBoolean();
@@ -56,6 +60,7 @@ final class RetroInputHub {
             clearAnalogArrays();
         }
         PADS.clearButtons();
+        clearVirtualInput();
         if (DetoxApplication.isRetroProcess()) {
             RetroInputIpc.ensureRetroListener();
             RetroInputIpc.sendActive(value, currentPlatform);
@@ -76,6 +81,39 @@ final class RetroInputHub {
             clearAnalogArrays();
         }
         PADS.clearButtons();
+        clearVirtualInput();
+    }
+
+    static synchronized void setVirtualMask(int mask) {
+        int allowed = "PlayStation".equals(currentPlatform) ? 0x3fff
+                : (extendedButtons() ? 0xfff : 0xff);
+        int clean = playing ? (mask & allowed) : 0;
+        long now = SystemClock.elapsedRealtime();
+        if (VIRTUAL_PAD.slot(VIRTUAL_OWNER, now) == 0) {
+            VIRTUAL_PAD.claimPreferred(VIRTUAL_OWNER, false, now, 1);
+        }
+        if (clean == virtualLastMask && clean != 0) {
+            VIRTUAL_PAD.touch(VIRTUAL_OWNER, now);
+            return;
+        }
+        virtualLastMask = clean;
+        VIRTUAL_PAD.update(VIRTUAL_OWNER, ++virtualSeq, clean, now, true, false, extendedButtons());
+    }
+
+    static synchronized void clearVirtualInput() {
+        virtualLastMask = 0;
+        VIRTUAL_PAD.clearButtons();
+    }
+
+    static synchronized int consumeVirtualMask(long now) {
+        if (!playing) return 0;
+        return VIRTUAL_PAD.mask(1, now);
+    }
+
+    static boolean hasActiveRemoteInput() {
+        if (!playing) return false;
+        RemotePadSnapshot snap = remotePad;
+        return !snap.timedOut() && snap.activeInputs();
     }
 
     private static void clearAnalogArrays() {

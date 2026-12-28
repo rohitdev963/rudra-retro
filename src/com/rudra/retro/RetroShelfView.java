@@ -7,6 +7,7 @@ import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.SoundEffectConstants;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
 import java.util.ArrayDeque;
@@ -25,6 +26,10 @@ final class RetroShelfView extends ViewGroup implements Choreographer.FrameCallb
     private boolean longPressFired;
     private boolean centerDown;
     private long lastFrameNanos;
+    private final int touchSlop;
+    private boolean dragging;
+    private int dragPointerId = MotionEvent.INVALID_POINTER_ID;
+    private float dragDownX, dragDownY, dragStartScrollX;
     private IntConsumer selectionListener, activateListener, longActivateListener;
 
     RetroShelfView(Context context, int cardW, int cardH, int spacing, BaseAdapter adapter) {
@@ -34,6 +39,7 @@ final class RetroShelfView extends ViewGroup implements Choreographer.FrameCallb
         this.spacing = Math.max(0, spacing);
         this.stepPx = this.cardW + this.spacing;
         this.adapter = adapter;
+        this.touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setFocusable(true);
         setFocusableInTouchMode(true);
         setClipToPadding(false);
@@ -272,6 +278,85 @@ final class RetroShelfView extends ViewGroup implements Choreographer.FrameCallb
             }
         }
         return super.onKeyUp(keyCode, event);
+    }
+
+    @Override public boolean onInterceptTouchEvent(MotionEvent ev) {
+        if (adapter.getCount() <= 1 || getWidth() <= 0) return false;
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            dragging = false;
+            dragPointerId = ev.getPointerId(0);
+            dragDownX = ev.getX();
+            dragDownY = ev.getY();
+            dragStartScrollX = currentScrollX;
+            return false;
+        }
+        if (action == MotionEvent.ACTION_MOVE && dragPointerId != MotionEvent.INVALID_POINTER_ID) {
+            int idx = ev.findPointerIndex(dragPointerId);
+            if (idx < 0) return false;
+            float dx = ev.getX(idx) - dragDownX;
+            float dy = ev.getY(idx) - dragDownY;
+            if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) * 1.15f) {
+                dragging = true;
+                stopAnimation();
+                dragStartScrollX = currentScrollX;
+                dragDownX = ev.getX(idx);
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            dragging = false;
+            dragPointerId = MotionEvent.INVALID_POINTER_ID;
+        }
+        return false;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent ev) {
+        int count = adapter.getCount();
+        if (count <= 1 || getWidth() <= 0) return super.onTouchEvent(ev);
+        int action = ev.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            dragPointerId = ev.getPointerId(0);
+            dragDownX = ev.getX();
+            dragDownY = ev.getY();
+            dragStartScrollX = currentScrollX;
+            return true;
+        }
+        if (action == MotionEvent.ACTION_MOVE && dragPointerId != MotionEvent.INVALID_POINTER_ID) {
+            int idx = ev.findPointerIndex(dragPointerId);
+            if (idx < 0) return false;
+            float dx = ev.getX(idx) - dragDownX;
+            if (!dragging && Math.abs(dx) > touchSlop) {
+                dragging = true;
+                stopAnimation();
+                dragStartScrollX = currentScrollX;
+                dragDownX = ev.getX(idx);
+                dx = 0f;
+                if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            if (dragging) {
+                float totalWidth = centerOffsetX + count * (float) stepPx;
+                float maxScroll = Math.max(0f, totalWidth - getWidth());
+                currentScrollX = Math.max(0f, Math.min(maxScroll, dragStartScrollX - dx));
+                targetScrollX = currentScrollX;
+                scrollTo(Math.round(currentScrollX), 0);
+                syncVisibleWindow(false);
+                return true;
+            }
+        }
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+            boolean wasDragging = dragging;
+            dragging = false;
+            dragPointerId = MotionEvent.INVALID_POINTER_ID;
+            if (wasDragging) {
+                int w = getWidth();
+                int nearest = Math.round((currentScrollX + (w - cardW) * 0.38f - centerOffsetX) / (float) stepPx);
+                setSelection(Math.max(0, Math.min(count - 1, nearest)), true);
+                return true;
+            }
+        }
+        return super.onTouchEvent(ev);
     }
 
     @Override public boolean onGenericMotionEvent(MotionEvent event) {
