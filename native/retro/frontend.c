@@ -25,6 +25,7 @@
 
 typedef void (RETRO_CALLCONV *retro_set_environment_fn)(retro_environment_t);
 typedef void (RETRO_CALLCONV *retro_set_video_fn)(retro_video_refresh_t);
+typedef void (RETRO_CALLCONV *retro_set_audio_sample_fn)(retro_audio_sample_t);
 typedef void (RETRO_CALLCONV *retro_set_audio_batch_fn)(retro_audio_sample_batch_t);
 typedef void (RETRO_CALLCONV *retro_set_input_poll_fn)(retro_input_poll_t);
 typedef void (RETRO_CALLCONV *retro_set_input_state_fn)(retro_input_state_t);
@@ -47,6 +48,7 @@ struct core_api {
     void *handle;
     retro_set_environment_fn set_environment;
     retro_set_video_fn set_video;
+    retro_set_audio_sample_fn set_audio_sample;
     retro_set_audio_batch_fn set_audio_batch;
     retro_set_input_poll_fn set_input_poll;
     retro_set_input_state_fn set_input_state;
@@ -864,6 +866,12 @@ static size_t RETRO_CALLCONV audio_callback(const int16_t *samples, size_t frame
     return frames;
 }
 
+static void RETRO_CALLCONV audio_sample_callback(int16_t left, int16_t right)
+{
+    int16_t pair[2] = { left, right };
+    audio_callback(pair, 1);
+}
+
 static void RETRO_CALLCONV input_poll_callback(void) { }
 
 static unsigned map_joypad_bit(unsigned id)
@@ -1025,6 +1033,7 @@ JNIEXPORT jdouble JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeStart(
 #define LOAD_CORE(member, symbol) if (!load_symbol((void **)&core.member, symbol)) { stop_core(); return 0.0; }
     LOAD_CORE(set_environment, "retro_set_environment")
     LOAD_CORE(set_video, "retro_set_video_refresh")
+    core.set_audio_sample = (retro_set_audio_sample_fn)dlsym(core.handle, "retro_set_audio_sample");
     LOAD_CORE(set_audio_batch, "retro_set_audio_sample_batch")
     LOAD_CORE(set_input_poll, "retro_set_input_poll")
     LOAD_CORE(set_input_state, "retro_set_input_state")
@@ -1051,6 +1060,7 @@ JNIEXPORT jdouble JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeStart(
        callback too, since NES re-registers them again while loading a ROM. */
     apply_saved_core_options();
     core.set_video(video_callback);
+    if (core.set_audio_sample) core.set_audio_sample(audio_sample_callback);
     core.set_audio_batch(audio_callback);
     core.set_input_poll(input_poll_callback);
     core.set_input_state(input_state_callback);

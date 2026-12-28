@@ -197,8 +197,11 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         swapFaceButtons = cfg.getBoolean("retroSwapFaceButtons", false);
         showFpsHud = cfg.getBoolean("retroShowFps", false);
         runAheadEnabled = cfg.getBoolean("retroRunAhead", false);
+        if (!cfg.getBoolean("retroAudioUnmuteV131", false)) {
+            cfg.edit().putBoolean("retroStartMuted", false).putBoolean("retroAudioUnmuteV131", true).apply();
+        }
         muted = cfg.getBoolean("retroStartMuted", false);
-        audioVolume = Math.max(10, Math.min(100, cfg.getInt("retroAudioVolume", 85))) / 100f;
+        audioVolume = Math.max(10, Math.min(100, cfg.getInt("retroAudioVolume", 100))) / 100f;
         gameView = new RetroGameView(this);
         gameView.setBackdropColor(touchChromeEnabled ? 0xFF111115 : Color.BLACK);
         gameView.setBezelSeamColor(touchChromeEnabled ? 0xFF26262E : 0);
@@ -1472,13 +1475,25 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     int minimum = AudioTrack.getMinBufferSize(audioRate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
                     if (minimum <= 0) minimum = 16384;
                     int buffer = Math.max(minimum * 4, 49152);
-                    audioTrack = new AudioTrack(AudioManager.STREAM_MUSIC, audioRate, AudioFormat.CHANNEL_OUT_STEREO,
-                            AudioFormat.ENCODING_PCM_16BIT, buffer, AudioTrack.MODE_STREAM);
+                    android.media.AudioAttributes attrs = new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build();
+                    AudioFormat format = new AudioFormat.Builder()
+                            .setSampleRate(audioRate)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                            .build();
+                    audioTrack = new AudioTrack(attrs, format, buffer, AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE);
                     if (audioTrack.getState() != AudioTrack.STATE_INITIALIZED) throw new IllegalStateException("Audio output is unavailable");
                     trackSampleRate = audioRate;
-                    audioTrack.setStereoVolume(audioVolume, audioVolume);
+                    audioTrack.setVolume(audioVolume);
                 }
-                audioTrack.setStereoVolume(audioVolume, audioVolume);
+                audioTrack.setVolume(audioVolume);
+                try {
+                    AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                    if (am != null) am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
+                } catch (RuntimeException ignored) { }
                 audioTrack.play();
                 releaseAudioOnThreadExit = false;
                 audioOn = true;
@@ -1919,7 +1934,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             RetroInputIpc.sendPrefSync("config", "retroAudioVolume", "int", String.valueOf(nextPct));
             synchronized (audioLock) {
                 if (audioTrack != null) {
-                    try { audioTrack.setStereoVolume(audioVolume, audioVolume); }
+                    try { audioTrack.setVolume(audioVolume); }
                     catch (IllegalStateException ignored) { }
                 }
             }
