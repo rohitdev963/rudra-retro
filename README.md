@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
   <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.0.0-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.1-38BDF8?style=flat-square&labelColor=0D1426" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
 </p>
 
@@ -37,12 +37,12 @@
 | JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
 
 ## Install Release APK
-1. Download `Rudra-Retro-1.0.0-release.apk` and `Rudra-Retro-1.0.0-release.apk.sha256` from the [Releases](../../releases) page.
+1. Download `Rudra-Retro-1.3.1-release.apk` and `Rudra-Retro-1.3.1-release.apk.sha256` from the [Releases](../../releases) page.
 2. Verify checksum and install via ADB:
 
 ```bash
-sha256sum -c Rudra-Retro-1.0.0-release.apk.sha256
-adb install -r Rudra-Retro-1.0.0-release.apk
+sha256sum -c Rudra-Retro-1.3.1-release.apk.sha256
+adb install -r Rudra-Retro-1.3.1-release.apk
 ```
 
 Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).
