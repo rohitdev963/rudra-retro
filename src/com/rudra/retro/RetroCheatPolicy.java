@@ -11,9 +11,9 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Bounds, imports and format checks for codes accepted by the bundled NES and PS1 cores. */
+/** Bounds, imports and format checks for codes accepted by bundled libretro cores. */
 final class RetroCheatPolicy {
-    static final int MAX_CHEATS_PER_GAME = 32;
+    static final int MAX_CHEATS_PER_GAME = 64;
     static final int MAX_CODE_LENGTH = 2048;
     static final int MAX_CHT_BYTES = 1024 * 1024;
     private static final Pattern GAME_GENIE = Pattern.compile("(?i)[APZLGITYEOXUKSVN]{6}([APZLGITYEOXUKSVN]{2})?");
@@ -61,7 +61,7 @@ final class RetroCheatPolicy {
 
     static String normalize(String platform, String code) {
         if (code == null) return "";
-        String value = unquote(code.trim());
+        String value = unquote(code.replace("\uFEFF", "").replace('\u201C', '"').replace('\u201D', '"').trim());
         if ("PlayStation".equals(platform)) {
             // RetroArch CHT files commonly join several address/value pairs with '+'.
             value = PS1_SEP.matcher(value).replaceAll(" ").toUpperCase(Locale.ROOT).trim();
@@ -111,6 +111,7 @@ final class RetroCheatPolicy {
     static ChtImport parseCht(String platform, String contents) throws IOException {
         if (RetroEmulators.coreLibrary(platform) == null) throw new IOException("Unknown game system");
         if (contents == null || contents.length() > MAX_CHT_BYTES) throw new IOException("Cheat file is too large");
+        if (contents.startsWith("\uFEFF")) contents = contents.substring(1);
         Properties properties = new Properties();
         try { properties.load(new StringReader(contents)); }
         catch (IllegalArgumentException malformed) { throw new IOException("The .cht file has invalid text encoding", malformed); }
@@ -161,7 +162,8 @@ final class RetroCheatPolicy {
             String description = unquote(row.description == null ? "" : row.description.trim()).trim();
             if (description.length() > 100) description = description.substring(0, 100);
             if (description.isEmpty()) description = "Cheat " + (entry.getKey() + 1);
-            boolean enabled = "true".equalsIgnoreCase(unquote(row.enabled == null ? "false" : row.enabled.trim()));
+            String enText = unquote(row.enabled == null ? "false" : row.enabled.trim()).trim();
+            boolean enabled = "true".equalsIgnoreCase(enText) || "1".equals(enText);
             parsed.cheats.add(new ImportedCheat(code, description, enabled));
         }
         return parsed;
@@ -171,6 +173,13 @@ final class RetroCheatPolicy {
         if (value != null && value.length() >= 2 && value.charAt(0) == '"' && value.charAt(value.length() - 1) == '"')
             return value.substring(1, value.length() - 1);
         return value == null ? "" : value;
+    }
+
+    static String onlineCheatSystem(String platform) {
+        if (!RetroEmulators.supportsCheats(platform)) return null;
+        // libretro-database/cht does not currently provide folders for GameCube, Wii, or PS2.
+        if ("GameCube".equals(platform) || "Wii".equals(platform)) return null;
+        return RetroArtworkPolicy.onlineSystem(platform);
     }
 
     static String[] onlineSuffixes(String platform) {
@@ -326,10 +335,16 @@ final class RetroCheatPolicy {
     }
 
     static String hint(String platform) {
+        if ("PS2".equals(platform))
+            return "Play! (libplay.so) does not support libretro cheat injection in this build.";
+        if ("Dreamcast".equals(platform))
+            return "Flycast (libflycast.so) does not support libretro cheat injection in this build.";
         if ("NES".equals(platform))
             return "FCEUmm: 6/8-character Game Genie, 8-digit Pro Action Replay, or raw AAAA:VV / AAAA?CC:VV hex. Joined codes use +.";
         if ("PlayStation".equals(platform))
             return "PCSX ReARMed: supported hex address/value pairs such as 30000000 0001 or 8009C764 270F. Multiple pairs may be joined with + or line breaks.";
+        if ("GameCube".equals(platform) || "Wii".equals(platform))
+            return platform + ": Add Action Replay / Gecko codes manually or import a local .cht file (online database does not include " + platform + " cheats).";
         return platform + ": RetroArch .cht codes, Game Genie, Pro Action Replay, or GameShark codes.";
     }
 

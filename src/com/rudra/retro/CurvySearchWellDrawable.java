@@ -30,24 +30,24 @@ import android.view.animation.LinearInterpolator;
  * gradient search icon, and a continuously rotating filter-chip border.
  */
 final class CurvySearchWellDrawable extends Drawable {
-    private static final int BODY_COLOR = 0xFF010201;
+    private static final int BODY_COLOR = 0xFF14151A;
     private static final int[] DARK_RING_COLORS = {
-            0x00000000, 0xFF18116A, 0x00000000, 0x00000000, 0xFF6E1B60, 0x00000000
+            0x00000000, 0xFF282A32, 0x00000000, 0x00000000, 0xFF22242B, 0x00000000
     };
     private static final float[] DARK_RING_POS = {0f, 0.08f, 0.16f, 0.50f, 0.60f, 0.68f};
 
     private static final int[] BORDER_COLORS = {
-            0xFF1C191C, 0xFF402FB5, 0xFF1C191C, 0xFF1C191C, 0xFFCF30AA, 0xFF1C191C, 0xFF1C191C
+            0xFF222328, 0xFF565A66, 0xFF222328, 0xFF222328, 0xFF474A54, 0xFF222328, 0xFF222328
     };
     private static final float[] BORDER_POS = {0f, 0.06f, 0.15f, 0.50f, 0.60f, 0.66f, 1f};
 
     private static final int[] WHITE_COLORS = {
-            0x00000000, 0xFFA099D8, 0x00000000, 0x00000000, 0xFFDFA2DA, 0x00000000
+            0x00000000, 0xFFE8EAF0, 0x00000000, 0x00000000, 0xFFB8BDC8, 0x00000000
     };
     private static final float[] WHITE_POS = {0f, 0.05f, 0.11f, 0.50f, 0.57f, 0.63f};
 
     private static final int[] GLOW_COLORS = {
-            0x00000000, 0x66402FB5, 0x00000000, 0x00000000, 0x66CF30AA, 0x00000000
+            0x00000000, 0x22FFFFFF, 0x00000000, 0x00000000, 0x18FFFFFF, 0x00000000
     };
     private static final float[] GLOW_POS = {0f, 0.09f, 0.36f, 0.50f, 0.60f, 0.87f};
 
@@ -116,7 +116,7 @@ final class CurvySearchWellDrawable extends Drawable {
         float pinkR = Math.max(24f * density, rect.height() * 0.85f);
         pinkPaint.setShader(new RadialGradient(
                 pinkX, pinkY, pinkR,
-                new int[]{0x99CF30AA, 0x33CF30AA, 0x00CF30AA},
+                new int[]{0x00000000, 0x00000000, 0x00000000},
                 new float[]{0f, 0.45f, 1f},
                 Shader.TileMode.CLAMP));
     }
@@ -315,12 +315,12 @@ final class CurvySearchWellDrawable extends Drawable {
                 linePaint.setStrokeWidth(sw);
                 circlePaint.setShader(new LinearGradient(
                         b.left, b.top, b.right, b.bottom,
-                        new int[]{0xFFF8E7F8, 0xFFB6A9B7},
+                        new int[]{0xFFF2F3F7, 0xFFA2A7B2},
                         new float[]{0f, 0.7f},
                         Shader.TileMode.CLAMP));
                 linePaint.setShader(new LinearGradient(
                         b.left + w * 0.65f, b.top + h * 0.65f, b.right, b.bottom,
-                        new int[]{0xFFB6A9B7, 0xFF837484},
+                        new int[]{0xFFA2A7B2, 0xFF7B808C},
                         new float[]{0f, 0.7f},
                         Shader.TileMode.CLAMP));
             }
@@ -353,7 +353,7 @@ final class CurvySearchWellDrawable extends Drawable {
     /** Right-side #filter-icon chip with continuous rotating .filterBorder sheen and exact funnel path. */
     static final class FilterChipDrawable extends Drawable {
         private static final int[] RING_COLORS = {
-                0x00000000, 0xFF6B6588, 0x00000000, 0x00000000, 0xFF6B6588, 0x00000000
+                0x00000000, 0xFF7B808E, 0x00000000, 0x00000000, 0xFF7B808E, 0x00000000
         };
         private static final float[] RING_POS = {0f, 0.14f, 0.30f, 0.50f, 0.64f, 0.80f};
 
@@ -394,7 +394,7 @@ final class CurvySearchWellDrawable extends Drawable {
             if (rect.width() <= 0f || rect.height() <= 0f) return;
             fillPaint.setShader(new LinearGradient(
                     0f, rect.top, 0f, rect.bottom,
-                    new int[]{0xFF161329, 0xFF000000, 0xFF1D1B4B},
+                    new int[]{0xFF1D1F26, 0xFF131419, 0xFF1A1B21},
                     new float[]{0f, 0.5f, 1f},
                     Shader.TileMode.CLAMP));
             ringShader = new SweepGradient(rect.centerX(), rect.centerY(), RING_COLORS, RING_POS);

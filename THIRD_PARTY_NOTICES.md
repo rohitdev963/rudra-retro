@@ -12,6 +12,9 @@ Rudra Retro TV includes or interacts with the following third-party open-source 
 ## 3D Artwork (CC0 1.0)
 - **realvjy/3dicons** — `assets/licenses/3dicons/`
 
+## Console Hardware Icons (CC BY 4.0)
+- **Libretro RetroArch Assets — Systematic theme** (`libretro/retroarch-assets/xmb/systematic/png/`) — CC BY 4.0, used in `res/drawable-nodpi/sys_*.png` for authentic console picker hardware icons.
+
 ## Companion Web UI Credits (MIT)
 - Adapted UI micro-interactions in `assets/phone_companion.html` retain upstream MIT credits for **barisdogansutcu** (`average-chipmunk-44`) and **neerajbaniwal** (`hungry-mule-59`).
 

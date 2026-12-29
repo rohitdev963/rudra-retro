@@ -174,10 +174,9 @@ public final class DetoxDialogStyle {
             boolean animated = motionEnabled(dialog.getContext());
             boolean rainAnimated = animated && !DetoxSmartEngine.isLowRamDevice(dialog.getContext());
             boolean matrixBackdrop = hasTagInTree(window.getDecorView(), MATRIX_BACKDROP_TAG);
-            boolean skipMatrixBackdrop = !matrixBackdrop && hasTagInTree(window.getDecorView(), SKIP_MATRIX_RAIN_TAG);
-            android.graphics.drawable.Drawable innerBackdrop = !skipMatrixBackdrop
+            android.graphics.drawable.Drawable innerBackdrop = matrixBackdrop
                     ? new DetoxMatrixRainDrawable(radius, density, false, rainAnimated)
-                    : menuSurface(radius, borderPx);
+                    : menuSurface(radius, borderPx, true);
             int borderAccent = DetoxThemeEngine.accent(dialog.getContext());
             GlowingBlobBorderDrawable borderDrawable = new GlowingBlobBorderDrawable(
                     innerBackdrop, radius, borderPx, animated, borderAccent);
@@ -416,7 +415,10 @@ public final class DetoxDialogStyle {
             row.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, new DetoxRadioDrawable(density, true), null);
             row.setCompoundDrawablePadding(Math.round(12 * density));
         } else {
-            row.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null);
+            android.graphics.drawable.Drawable[] current = row.getCompoundDrawablesRelative();
+            if (!(current[0] instanceof DetoxCheckboxDrawable) && !(current[2] instanceof DetoxCheckboxDrawable)) {
+                row.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, null, null);
+            }
         }
     }
 
@@ -557,11 +559,11 @@ public final class DetoxDialogStyle {
         return menuSurface(radius,borderPx,false);
     }
     static GradientDrawable menuSurface(float radius,int borderPx,boolean frosted) {
-        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                frosted ? new int[]{0xF0182436,0xF2121B2B,0xF50E1522,0xF2090E17}
-                        : new int[]{0xEA141E2D,0xEE0E1623,0xF20B111C,0xEE080C14});
+        GradientDrawable surface=new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                frosted ? new int[]{0xF6181A20,0xF7121318,0xF80D0E12}
+                        : new int[]{0xF215171D,0xF4101116,0xF60C0D11});
         surface.setCornerRadius(radius);
-        surface.setStroke(Math.max(1,borderPx),frosted ? 0xA8FFFFFF : 0x7AFFFFFF);
+        surface.setStroke(Math.max(1,borderPx),frosted ? 0x26FFFFFF : 0x1EFFFFFF);
         surface.setDither(true);
         return surface;
     }
@@ -569,12 +571,8 @@ public final class DetoxDialogStyle {
     static android.graphics.drawable.Drawable glowingMenuSurface(
             android.content.Context context, float radius, int borderPx, boolean frosted) {
         boolean animated = context != null && motionEnabled(context);
-        boolean rainAnimated = animated && !DetoxSmartEngine.isLowRamDevice(context);
-        float density = context != null ? context.getResources().getDisplayMetrics().density : 1f;
-        android.graphics.drawable.Drawable inner = rainAnimated
-                ? new DetoxMatrixRainDrawable(radius, density, false, true)
-                : menuSurface(radius, borderPx, frosted);
-        int accent = context != null ? DetoxThemeEngine.accent(context) : 0xFF4FD6E7;
+        android.graphics.drawable.Drawable inner = menuSurface(radius, borderPx, frosted);
+        int accent = context != null ? DetoxThemeEngine.accent(context) : 0xFFF5F5F7;
         return new GlowingBlobBorderDrawable(inner, radius, borderPx, animated, accent);
     }
 
@@ -924,7 +922,7 @@ public final class DetoxDialogStyle {
             this.innerSurface = innerSurface;
             this.innerSurface.setCallback(this);
             this.cornerRadius = cornerRadius;
-            this.strokeWidth = Math.max(2.0f, borderPx * 1.9f);
+            this.strokeWidth = Math.max(1.0f, borderPx * 1.0f);
             this.animated = animated;
             this.accentColor = accentColor;
             this.traceCompleted = !animated;
@@ -1015,8 +1013,8 @@ public final class DetoxDialogStyle {
                 int base = accentColor & 0x00FFFFFF;
                 cachedRimShader = new android.graphics.LinearGradient(
                         rect.left, rect.top, rect.right, rect.bottom,
-                        new int[]{0xD9F2FAFF, base | 0xCC000000, base | 0x48000000, base | 0x99000000},
-                        new float[]{0f, 0.30f, 0.68f, 1f},
+                        new int[]{0x44FFFFFF, base | 0x38000000, 0x16FFFFFF, 0x26FFFFFF},
+                        new float[]{0f, 0.28f, 0.68f, 1f},
                         android.graphics.Shader.TileMode.CLAMP);
                 rimPaint.setShader(cachedRimShader);
 

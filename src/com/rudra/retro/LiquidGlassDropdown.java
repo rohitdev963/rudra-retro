@@ -60,12 +60,12 @@ final class LiquidGlassDropdown {
 
     static GradientDrawable liquidGlassSurface(float density, boolean opaque, float radiusDp) {
         GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TL_BR,
+                GradientDrawable.Orientation.TOP_BOTTOM,
                 opaque
-                        ? new int[]{0xF4182334, 0xF0101824, 0xEE0B121C}
-                        : new int[]{0xDE1D2B3E, 0xD6141F2E, 0xD00E1723});
+                        ? new int[]{0xF6181A20, 0xF5111217, 0xF40C0D11}
+                        : new int[]{0xE81A1C23, 0xE2121318, 0xDC0D0E12});
         bg.setCornerRadius(Math.round(radiusDp * density));
-        bg.setStroke(Math.max(1, Math.round(density)), 0x4EFFFFFF);
+        bg.setStroke(Math.max(1, Math.round(density)), 0x2AFFFFFF);
         return bg;
     }
 
@@ -75,13 +75,13 @@ final class LiquidGlassDropdown {
         if (focused) {
             rowBg.setOrientation(GradientDrawable.Orientation.LEFT_RIGHT);
             if (destructive) {
-                rowBg.setColors(new int[]{0x4AFF526E, 0x2AC42B48});
+                rowBg.setColors(new int[]{0x38FF526E, 0x1EC42B48});
                 rowBg.setStroke(Math.max(1, Math.round((highContrast ? 2f : 1f) * density)),
-                        highContrast ? Color.WHITE : 0xCCFF8DA0);
+                        highContrast ? Color.WHITE : 0xAAFF8DA0);
             } else {
-                rowBg.setColors(new int[]{0x467FE8FF, 0x2645A8D4});
+                rowBg.setColors(new int[]{0x28FFFFFF, 0x12FFFFFF});
                 rowBg.setStroke(Math.max(1, Math.round((highContrast ? 2f : 1f) * density)),
-                        highContrast ? Color.WHITE : 0xC8B8F6FF);
+                        highContrast ? Color.WHITE : 0x66FFFFFF);
             }
         } else {
             rowBg.setColor(Color.TRANSPARENT);

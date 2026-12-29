@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "libretro.h"
 
 #define LOG_TAG "DetoxRetro"
@@ -119,7 +120,18 @@ static unsigned hw_pbo_width, hw_pbo_height;
 static bool hw_pbo_primed;
 static uint32_t *hw_readback;
 static size_t hw_readback_pixels;
+static uint64_t hw_perf_frames;
+static uint64_t hw_perf_run_ns;
+static uint64_t hw_perf_read_ns;
+static unsigned hw_last_logged_w, hw_last_logged_h;
 static volatile bool muted;
+
+static uint64_t monotonic_ns(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
+}
 static volatile bool audio_suppressed;
 static volatile bool fast_forward;
 static pthread_mutex_t audio_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -516,10 +528,10 @@ static bool RETRO_CALLCONV environment_callback(unsigned command, void *data)
             if (av->timing.sample_rate >= 8000.0 && av->timing.sample_rate <= 192000.0) {
                 audio_sample_rate = (unsigned)(av->timing.sample_rate + 0.5);
             }
-            int tw = (int)(av->geometry.max_width > 0 ? av->geometry.max_width : av->geometry.base_width);
-            int th = (int)(av->geometry.max_height > 0 ? av->geometry.max_height : av->geometry.base_height);
-            if (tw > 0 && tw <= MAX_FRAME_WIDTH) hw_target_width = tw;
-            if (th > 0 && th <= MAX_FRAME_HEIGHT) hw_target_height = th;
+            int tw = (int)(av->geometry.base_width > 0 ? av->geometry.base_width : av->geometry.max_width);
+            int th = (int)(av->geometry.base_height > 0 ? av->geometry.base_height : av->geometry.max_height);
+            if (tw > 0 && tw <= MAX_FRAME_WIDTH) hw_target_width = (unsigned)tw;
+            if (th > 0 && th <= MAX_FRAME_HEIGHT) hw_target_height = (unsigned)th;
         }
         return data != NULL;
     case RETRO_ENVIRONMENT_SET_GEOMETRY:
@@ -719,6 +731,7 @@ static void RETRO_CALLCONV video_callback(const void *data, unsigned width, unsi
             hw_target_height = height;
             return;
         }
+        uint64_t read_t0 = monotonic_ns();
         glBindFramebuffer(GL_FRAMEBUFFER, hw_fbo);
         glPixelStorei(GL_PACK_ALIGNMENT, 4);
         bool copied = false;
@@ -775,6 +788,15 @@ static void RETRO_CALLCONV video_callback(const void *data, unsigned width, unsi
             copy_rgba_opaque_rows(hw_readback, width, height, hw_render.bottom_left_origin);
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        hw_perf_read_ns += monotonic_ns() - read_t0;
+        if (width != hw_last_logged_w || height != hw_last_logged_h) {
+            hw_last_logged_w = width;
+            hw_last_logged_h = height;
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+                    "HW frame %ux%u (fbo %ux%u, target %ux%u)",
+                    width, height, hw_fbo_width, hw_fbo_height,
+                    hw_target_width, hw_target_height);
+        }
         frame_width = width;
         frame_height = height;
         frame_updated = true;
@@ -984,6 +1006,10 @@ static void stop_core(void)
     bitmap_width = bitmap_height = 0;
     hw_target_width = MAX_FRAME_WIDTH;
     hw_target_height = MAX_FRAME_HEIGHT;
+    hw_perf_frames = 0;
+    hw_perf_run_ns = 0;
+    hw_perf_read_ns = 0;
+    hw_last_logged_w = hw_last_logged_h = 0;
     frame_width = frame_height = 0;
     frame_updated = false;
     frame_drop_logged = false;
@@ -1131,8 +1157,8 @@ JNIEXPORT jdouble JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeStart(
     audio_sample_rate = av.timing.sample_rate >= 8000.0 && av.timing.sample_rate <= 192000.0
         ? (unsigned)(av.timing.sample_rate + 0.5) : 48000;
     {
-        unsigned gw = av.geometry.max_width > 0 ? av.geometry.max_width : av.geometry.base_width;
-        unsigned gh = av.geometry.max_height > 0 ? av.geometry.max_height : av.geometry.base_height;
+        unsigned gw = av.geometry.base_width > 0 ? av.geometry.base_width : av.geometry.max_width;
+        unsigned gh = av.geometry.base_height > 0 ? av.geometry.base_height : av.geometry.max_height;
         hw_target_width = (gw > 0 && gw <= MAX_FRAME_WIDTH) ? gw : MAX_FRAME_WIDTH;
         hw_target_height = (gh > 0 && gh <= MAX_FRAME_HEIGHT) ? gh : MAX_FRAME_HEIGHT;
     }
@@ -1247,7 +1273,24 @@ JNIEXPORT jint JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeRunFrame(
     bitmap_width = info.width;
     bitmap_height = info.height;
     frame_updated = false;
+    uint64_t run_t0 = hw_requested ? monotonic_ns() : 0;
     core.run();
+    if (hw_requested) {
+        uint64_t elapsed = monotonic_ns() - run_t0;
+        hw_perf_run_ns += elapsed;
+        hw_perf_frames++;
+        if (hw_perf_frames >= 180) {
+            double avg_run_ms = (double)hw_perf_run_ns / ((double)hw_perf_frames * 1e6);
+            double avg_read_ms = (double)hw_perf_read_ns / ((double)hw_perf_frames * 1e6);
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+                    "HW perf %ux%u (fbo %ux%u): avg_run=%.2fms avg_readback=%.2fms",
+                    frame_width, frame_height, hw_fbo_width, hw_fbo_height,
+                    avg_run_ms, avg_read_ms);
+            hw_perf_frames = 0;
+            hw_perf_run_ns = 0;
+            hw_perf_read_ns = 0;
+        }
+    }
     frames_run++;
     if (pending_load_state && core.unserialize) {
         bool restored = core.unserialize(pending_load_state, pending_load_state_size);

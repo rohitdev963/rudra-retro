@@ -253,8 +253,18 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 virtualAnalogX = ax;
                 virtualAnalogY = ay;
             }
+            @Override public void onLeftModeChanged(int mode) {
+                int clamped = mode == RetroVirtualGamepadView.LEFT_MODE_ANALOG
+                        ? RetroVirtualGamepadView.LEFT_MODE_ANALOG : RetroVirtualGamepadView.LEFT_MODE_DPAD;
+                Toast.makeText(RetroPlayerActivity.this,
+                        "Controls: " + RetroVirtualGamepadView.LEFT_MODE_LABELS[clamped], Toast.LENGTH_SHORT).show();
+            }
             @Override public void onQuickSaveRequested() {
                 if (ready && !closed && !pausedMenu) {
+                    if (!RetroEmulators.supportsSaveStates(currentPlatform)) {
+                        Toast.makeText(RetroPlayerActivity.this, currentPlatform + " uses in-game Memory Card saves", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     if (virtualGamepad != null) virtualGamepad.flashSaveLed();
                     save(0, false);
                 }
@@ -716,13 +726,20 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     }
                 }
                 java.util.List<String> validCheatCodes = new java.util.ArrayList<>();
-                for (int i = 0; i < selected.cheats.size(); i++) {
-                    RetroLibrary.Cheat cheat = selected.cheats.get(i);
-                    if (cheat == null || !cheat.enabled) continue;
-                    if (!RetroCheatPolicy.isValid(expectedPlatform,cheat.code))
-                        throw new IOException("A saved cheat is incompatible with this game's emulator");
-                    validCheatCodes.add(RetroCheatPolicy.normalize(expectedPlatform,cheat.code));
+                int skippedCheats = 0;
+                if (RetroEmulators.supportsCheats(expectedPlatform) && selected.cheats != null) {
+                    for (int i = 0; i < selected.cheats.size(); i++) {
+                        RetroLibrary.Cheat cheat = selected.cheats.get(i);
+                        if (cheat == null || !cheat.enabled) continue;
+                        if (!RetroCheatPolicy.isValid(expectedPlatform, cheat.code)) {
+                            skippedCheats++;
+                            android.util.Log.w("DetoxRetro", "Skipping invalid cheat on " + expectedPlatform + ": " + cheat.code);
+                            continue;
+                        }
+                        validCheatCodes.add(RetroCheatPolicy.normalize(expectedPlatform, cheat.code));
+                    }
                 }
+                final int skippedCheatCount = skippedCheats;
                 activeNativeGeneration = 0L;
                 rate = RetroNativeBridge.nativeStart(core.getAbsolutePath(), romFile.getAbsolutePath(), systemDirectory.getAbsolutePath(), saveDirectory.getAbsolutePath(),
                         optKeys, optVals);
@@ -736,20 +753,29 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                         && !RetroEmulators.isArcadePlatform(currentPlatform)
                         && serSize > 0L
                         && serSize <= MAX_REWIND_STATE_BYTES;
-                String[] cheatCodes = validCheatCodes.toArray(new String[0]);
-                boolean[] cheatEnabled = new boolean[cheatCodes.length];
-                java.util.Arrays.fill(cheatEnabled, true);
-                RetroNativeBridge.nativeSetCheats(cheatCodes,cheatEnabled);
+                if (RetroEmulators.supportsCheats(expectedPlatform)) {
+                    String[] cheatCodes = validCheatCodes.toArray(new String[0]);
+                    boolean[] cheatEnabled = new boolean[cheatCodes.length];
+                    java.util.Arrays.fill(cheatEnabled, true);
+                    RetroNativeBridge.nativeSetCheats(cheatCodes, cheatEnabled);
+                }
                 sampleRate = RetroNativeBridge.nativeAudioSampleRate();
                 if (playStation) restoreMemoryCard(new AtomicFile(new File(saveDirectory, hash + ".mcr")));
                 else restoreSaveRam(new AtomicFile(new File(saveDirectory, hash + ".srm")));
+                if (skippedCheatCount > 0) {
+                    ui.post(() -> {
+                        if (!closed) Toast.makeText(this, "Skipped " + skippedCheatCount + " incompatible cheat(s)", Toast.LENGTH_SHORT).show();
+                    });
+                }
             }
-            int initialSlot = getIntent().getIntExtra(RetroEmulators.EXTRA_SAVE_SLOT, -1);
+            final boolean saveStatesSupported = RetroEmulators.supportsSaveStates(currentPlatform);
+            int initialSlot = saveStatesSupported ? getIntent().getIntExtra(RetroEmulators.EXTRA_SAVE_SLOT, -1) : -1;
+            final boolean skippedUnsupportedSlot = !saveStatesSupported && getIntent().getIntExtra(RetroEmulators.EXTRA_SAVE_SLOT, -1) >= 0;
             byte[] initialState = null;
             if (initialSlot >= 0 && !closed) {
                 try { initialState = readState(getFilesDir(), hash, initialSlot, expectedPlatform, usingFba2012); }
                 catch (Exception ignored) { }
-            } else if (autoResume && !closed) {
+            } else if (saveStatesSupported && autoResume && !closed) {
                 SlotState latest = readLatestCompatibleState(getFilesDir(), hash, expectedPlatform, usingFba2012);
                 if (latest != null) {
                     initialSlot = latest.slot;
@@ -796,6 +822,8 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 if (resumeSlot >= 0) {
                     Toast.makeText(this, resumeSucceeded ? "Save loaded"
                             : "Save unavailable or incompatible. Started a new game.", Toast.LENGTH_SHORT).show();
+                } else if (skippedUnsupportedSlot) {
+                    Toast.makeText(this, currentPlatform + " uses in-game Memory Card saves. Started a fresh session.", Toast.LENGTH_SHORT).show();
                 }
                 io.execute(() -> {
                     try { library.played(selected.id); } catch (Exception ignored) { }
@@ -1159,6 +1187,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     }
 
     private static SlotState readLatestCompatibleState(File filesDir, String hash, String platform, Boolean fba2012) throws IOException {
+        if (!RetroEmulators.supportsSaveStates(platform)) return null;
         long[] mtimes = new long[3];
         Integer[] order = {0, 1, 2};
         for (int slot = 0; slot < 3; slot++) {
@@ -1642,8 +1671,9 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 audioThread = null;
             }
         }
-        synchronized (nativeLock) {
-            if (isActiveNativeLocked()) RetroNativeBridge.nativeFlushAudio();
+        if (nativeStarted) {
+            try { RetroNativeBridge.nativeFlushAudio(); }
+            catch (RuntimeException | LinkageError ignored) { }
         }
     }
 
@@ -1806,7 +1836,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 : "";
         String eyebrowText = (currentPlatform == null ? "RETRO" : currentPlatform.toUpperCase(java.util.Locale.ROOT)) + playedSuffix;
         String titleText = game != null ? game.title() : (currentPlatform + " Session");
-        sheet.addView(createPauseSheetHeader(eyebrowText, titleText, "PAUSED", accent),
+        sheet.addView(createPauseSheetHeader(eyebrowText, titleText, "Paused", accent),
                 new LinearLayout.LayoutParams(-1, -2));
 
         // Primary matte-ivory Resume pill (unmistakable hierarchy, zero clutter)
@@ -1816,10 +1846,11 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         sheet.addView(resumeTile, resumeLp);
 
         // Clean uniform 2-column grid (Analogue OS / Delta cadence, zero emojis)
-        addPauseSectionLabel(sheet, "SAVES & CONTROLS", 14);
+        boolean saveStatesSupported = RetroEmulators.supportsSaveStates(currentPlatform);
+        addPauseSectionLabel(sheet, "Saves & controls", 14);
         addPauseGridRow(sheet,
-                pauseActionTile("Quick Save · S1", false, accent, highContrast, () -> save(0, false)),
-                pauseActionTile("Save / Load Slots", false, accent, highContrast, () -> slots(true)),
+                pauseActionTile(saveStatesSupported ? "Quick Save · S1" : "Quick Save · Off", false, accent, highContrast, () -> save(0, false)),
+                pauseActionTile(saveStatesSupported ? "Save / Load Slots" : "Save States · N/A", false, accent, highContrast, () -> slots(true)),
                 0);
         addPauseGridRow(sheet,
                 pauseToggleTile("Speed",
@@ -1849,7 +1880,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 rightTool,
                 8);
 
-        addPauseSectionLabel(sheet, "SETTINGS", 12);
+        addPauseSectionLabel(sheet, "Settings", 12);
         addPauseGridRow(sheet,
                 pauseActionTile("Video & Display  ›", false, accent, highContrast, this::showPauseVideoMenu),
                 pauseActionTile("Controls & Game  ›", false, accent, highContrast, this::showPauseControlsMenu),
@@ -2036,12 +2067,18 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                     accent, highContrast,
                     () -> virtualGamepad.setClickSoundEnabled(!virtualGamepad.isClickSoundEnabled())));
             if (RetroVirtualGamepadView.isAnalogPlatform(currentPlatform)) {
-                items.add(pauseToggleTile("Left Stick",
-                        () -> virtualGamepad.isAnalogStickEnabled() ? "Analog Stick" : "D-Pad",
-                        () -> virtualGamepad.isAnalogStickEnabled(),
+                items.add(pauseToggleTile("Left Control",
+                        () -> RetroVirtualGamepadView.LEFT_MODE_LABELS[virtualGamepad.getLeftControlMode()],
+                        () -> virtualGamepad.getLeftControlMode() != RetroVirtualGamepadView.LEFT_MODE_DPAD,
                         accent, highContrast,
-                        () -> virtualGamepad.setAnalogStickEnabled(!virtualGamepad.isAnalogStickEnabled())));
+                        () -> virtualGamepad.cycleLeftControlMode()));
             }
+        }
+        if (game != null) {
+            String cheatLabel = RetroEmulators.supportsCheats(currentPlatform)
+                    ? ("Cheats (" + countEnabledCheats(game.cheats) + "/" + (game.cheats == null ? 0 : game.cheats.size()) + ")  ›")
+                    : "Cheats · N/A";
+            items.add(pauseActionTile(cheatLabel, false, accent, highContrast, this::showPauseCheatsMenu));
         }
         items.add(pauseToggleTile("Game Profile",
                 () -> hasPerGameProfile(romHash) ? "Custom · Reset" : "Save This Game",
@@ -2375,6 +2412,13 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void slots(boolean save) {
         if (!ready) { showMenu(DetoxDialogStyle.builder(this).setTitle(currentPlatform + " player").setMessage("Wait for the game to load first").setPositiveButton("Back", (d, w) -> pauseMenu()).create()); return; }
+        if (!RetroEmulators.supportsSaveStates(currentPlatform)) {
+            showMenu(DetoxDialogStyle.builder(this)
+                    .setTitle(currentPlatform + " save states disabled")
+                    .setMessage("Use in-game Memory Card saves on Play! PS2. Libretro save states are disabled on this core because they can freeze or crash during save/load.")
+                    .setPositiveButton("Back", (d, w) -> pauseMenu()).create(), true, null, this::pauseMenu);
+            return;
+        }
         final String snapshotHash = romHash;
         final String snapshotPlatform = currentPlatform;
         io.execute(() -> {
@@ -2521,6 +2565,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void quickStateFromPhone(boolean saveState) {
         if (closed || !ready) return;
+        if (!RetroEmulators.supportsSaveStates(currentPlatform)) {
+            Toast.makeText(this, currentPlatform + " uses in-game Memory Card saves", Toast.LENGTH_SHORT).show();
+            return;
+        }
         try {
             if (saveState) {
                 save(0, false);
@@ -2535,6 +2583,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     }
 
     private void saveAutoStateLocked() {
+        if (!RetroEmulators.supportsSaveStates(currentPlatform)) return;
         try {
             byte[] state = RetroNativeBridge.nativeSaveState();
             if (state == null || state.length == 0 || state.length > MAX_STATE_BYTES) return;
@@ -2562,6 +2611,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
 
     private void save(int slot, boolean reopenSlots) {
         if (closed || !ready) return;
+        if (!RetroEmulators.supportsSaveStates(currentPlatform)) {
+            Toast.makeText(this, currentPlatform + " uses in-game Memory Card saves (save states disabled)", Toast.LENGTH_SHORT).show();
+            return;
+        }
         final android.graphics.Bitmap thumb = gameView.captureThumbnail();
         if (saveIo.isShutdown()) {
             if (thumb != null) thumb.recycle();
@@ -2616,6 +2669,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private void load(int slot) { load(slot, true); }
 
     private void load(int slot, boolean reopenPause) {
+        if (!RetroEmulators.supportsSaveStates(currentPlatform)) {
+            Toast.makeText(this, currentPlatform + " uses in-game Memory Card saves (save states disabled)", Toast.LENGTH_SHORT).show();
+            return;
+        }
         io.execute(() -> {
             try {
                 byte[] state = readState(getFilesDir(), romHash, slot, currentPlatform, usingFba2012);
@@ -3182,7 +3239,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         stopRunner();
         pauseAudio();
         if (ready && !closed && !saveIo.isShutdown()) {
-            final boolean doAutoState = autoSaveOnPause && !fatalError && !isDiscPlatform(currentPlatform) && romHash != null;
+            final boolean doAutoState = autoSaveOnPause && !fatalError && !isDiscPlatform(currentPlatform) && RetroEmulators.supportsSaveStates(currentPlatform) && romHash != null;
             saveIo.execute(() -> {
                 synchronized (nativeLock) {
                     if (isActiveNativeLocked()) {
@@ -3398,6 +3455,187 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         return hash != null && getSharedPreferences("detox_retro_per_game", 0).getBoolean("pg." + hash + ".active", false);
     }
 
+    private static int countEnabledCheats(java.util.List<RetroLibrary.Cheat> list) {
+        if (list == null) return 0;
+        int n = 0;
+        for (RetroLibrary.Cheat c : list) if (c != null && c.enabled) n++;
+        return n;
+    }
+
+    private java.util.List<RetroLibrary.Cheat> copyCheats(java.util.List<RetroLibrary.Cheat> source) {
+        java.util.List<RetroLibrary.Cheat> out = new java.util.ArrayList<>();
+        if (source != null) {
+            for (RetroLibrary.Cheat c : source) {
+                if (c != null) out.add(new RetroLibrary.Cheat(c.code, c.description, c.enabled));
+            }
+        }
+        return out;
+    }
+
+    private void applyActiveCheatsAsync(java.util.List<RetroLibrary.Cheat> list) {
+        if (closed || game == null) return;
+        final String targetPlatform = currentPlatform;
+        final String targetId = game.id;
+        final java.util.List<RetroLibrary.Cheat> snapshot = copyCheats(list);
+        game.cheats = snapshot;
+        io.execute(() -> {
+            try { library.setCheats(targetId, snapshot); } catch (Exception ignored) { }
+            if (!RetroEmulators.supportsCheats(targetPlatform)) return;
+            java.util.List<String> codes = new java.util.ArrayList<>();
+            for (RetroLibrary.Cheat c : snapshot) {
+                if (c != null && c.enabled && RetroCheatPolicy.isValid(targetPlatform, c.code)) {
+                    codes.add(RetroCheatPolicy.normalize(targetPlatform, c.code));
+                }
+            }
+            String[] arr = codes.toArray(new String[0]);
+            boolean[] en = new boolean[arr.length];
+            java.util.Arrays.fill(en, true);
+            synchronized (nativeLock) {
+                if (isActiveNativeLocked()) {
+                    try { RetroNativeBridge.nativeSetCheats(arr, en); }
+                    catch (RuntimeException | LinkageError ignored) { }
+                }
+            }
+        });
+    }
+
+    private void showPauseCheatsMenu() {
+        if (game == null) return;
+        if (!RetroEmulators.supportsCheats(currentPlatform)) {
+            showMenu(DetoxDialogStyle.builder(this)
+                    .setTitle(currentPlatform + " cheats unavailable")
+                    .setMessage(RetroCheatPolicy.hint(currentPlatform))
+                    .setPositiveButton("Back", (d, w) -> showPauseControlsMenu()).create(),
+                    true, null, this::showPauseControlsMenu);
+            return;
+        }
+        boolean highContrast = getSharedPreferences("config", 0).getBoolean("highContrastFocus", false);
+        int accent = RetroStationUI.retroAccentColor(this);
+        java.util.List<RetroLibrary.Cheat> saved = copyCheats(game.cheats);
+        int enabledCount = countEnabledCheats(saved);
+
+        LinearLayout sheet = new LinearLayout(this);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(20), dp(18), dp(20), dp(16));
+        sheet.addView(createPauseSheetHeader(currentPlatform + " · CHEATS",
+                enabledCount + " / " + saved.size() + " Active", "LIVE", accent),
+                new LinearLayout.LayoutParams(-1, -2));
+
+        TextView note = new TextView(this);
+        note.setText("Applied live to the running core (some games apply changes after restart).");
+        note.setTextColor(0xFF9EA2B2);
+        note.setTextSize(11.5f);
+        LinearLayout.LayoutParams noteLp = new LinearLayout.LayoutParams(-1, -2);
+        noteLp.topMargin = dp(6);
+        noteLp.bottomMargin = dp(10);
+        sheet.addView(note, noteLp);
+
+        View firstFocus = null;
+        if (!saved.isEmpty()) {
+            boolean anyOff = enabledCount < saved.size();
+            addPauseGridRow(sheet,
+                    pauseActionTile(anyOff ? "Enable All" : "Disable All", false, accent, highContrast, () -> {
+                        for (RetroLibrary.Cheat c : saved) c.enabled = anyOff;
+                        applyActiveCheatsAsync(saved);
+                        Toast.makeText(this, anyOff ? "All cheats enabled" : "All cheats disabled", Toast.LENGTH_SHORT).show();
+                        showPauseCheatsMenu();
+                    }),
+                    pauseActionTile("+ Add Cheat", false, accent, highContrast, () -> showPauseAddCheatDialog(saved)),
+                    0);
+            for (int i = 0; i < saved.size(); i++) {
+                final int idx = i;
+                final RetroLibrary.Cheat c = saved.get(idx);
+                String label = (c.description == null || c.description.trim().isEmpty()) ? c.code : c.description.trim();
+                View row = pauseToggleTile(label, () -> c.enabled ? "On" : "Off", () -> c.enabled, accent, highContrast, () -> {
+                    c.enabled = !c.enabled;
+                    applyActiveCheatsAsync(saved);
+                });
+                if (firstFocus == null) firstFocus = row;
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.topMargin = dp(7);
+                sheet.addView(row, lp);
+            }
+        } else {
+            TextView empty = new TextView(this);
+            empty.setText("No cheats saved for this game yet. Add a code below or import a .cht file from the library.");
+            empty.setTextColor(0xFFD2D8E4);
+            empty.setTextSize(12.5f);
+            LinearLayout.LayoutParams eLp = new LinearLayout.LayoutParams(-1, -2);
+            eLp.bottomMargin = dp(10);
+            sheet.addView(empty, eLp);
+            View addBtn = pauseActionTile("+ Add Cheat Code", true, accent, highContrast, () -> showPauseAddCheatDialog(saved));
+            firstFocus = addBtn;
+            sheet.addView(addBtn, new LinearLayout.LayoutParams(-1, dp(42)));
+        }
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(-1, -2);
+        footerLp.topMargin = dp(12);
+        View backTile = pauseActionTile("‹  Back to Controls", false, accent, highContrast, this::showPauseControlsMenu);
+        footer.addView(backTile, new LinearLayout.LayoutParams(-2, -2));
+        sheet.addView(footer, footerLp);
+
+        AlertDialog dialog = DetoxDialogStyle.builder(this).setView(wrapScrollSheet(sheet)).create();
+        showMenu(dialog, true, null, this::showPauseControlsMenu);
+        applyPauseDialogWindow(dialog, 480);
+        if (firstFocus != null) firstFocus.post(firstFocus::requestFocus);
+    }
+
+    private void showPauseAddCheatDialog(java.util.List<RetroLibrary.Cheat> saved) {
+        if (saved.size() >= RetroCheatPolicy.MAX_CHEATS_PER_GAME) {
+            Toast.makeText(this, "Limit of " + RetroCheatPolicy.MAX_CHEATS_PER_GAME + " cheats reached", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        android.widget.EditText descInput = new android.widget.EditText(this);
+        descInput.setSingleLine(true);
+        descInput.setHint("Label (optional, e.g. Infinite Lives)");
+        descInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(100)});
+        android.widget.EditText codeInput = new android.widget.EditText(this);
+        codeInput.setSingleLine(!"PlayStation".equals(currentPlatform));
+        codeInput.setHint("Cheat code");
+        codeInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | ("NES".equals(currentPlatform) ? 0 : android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE));
+        codeInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(RetroCheatPolicy.MAX_CODE_LENGTH)});
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(6), dp(18), dp(4));
+        box.addView(descInput, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(-1, -2);
+        cLp.topMargin = dp(8);
+        box.addView(codeInput, cLp);
+        AlertDialog editor = DetoxDialogStyle.builder(this)
+                .setTitle("Add " + currentPlatform + " cheat")
+                .setMessage(RetroCheatPolicy.hint(currentPlatform))
+                .setView(box)
+                .setPositiveButton("Save & Apply", (d, w) -> {
+                    String code = RetroCheatPolicy.normalize(currentPlatform, codeInput.getText().toString());
+                    if (!RetroCheatPolicy.isValid(currentPlatform, code)) {
+                        Toast.makeText(this, "Unsupported cheat format", Toast.LENGTH_SHORT).show();
+                        showPauseAddCheatDialog(saved);
+                        return;
+                    }
+                    for (RetroLibrary.Cheat existing : saved) {
+                        if (existing.code.equals(code)) {
+                            Toast.makeText(this, "Cheat already saved", Toast.LENGTH_SHORT).show();
+                            showPauseCheatsMenu();
+                            return;
+                        }
+                    }
+                    saved.add(new RetroLibrary.Cheat(code, descInput.getText().toString().trim(), true));
+                    applyActiveCheatsAsync(saved);
+                    Toast.makeText(this, "Cheat saved & applied", Toast.LENGTH_SHORT).show();
+                    showPauseCheatsMenu();
+                })
+                .setNegativeButton("Cancel", (d, w) -> showPauseCheatsMenu())
+                .create();
+        showMenu(editor, true, null, this::showPauseCheatsMenu);
+        codeInput.post(codeInput::requestFocus);
+    }
+
     private void savePerGameProfile(String hash) {
         if (hash == null || hash.isEmpty()) return;
         android.content.SharedPreferences.Editor ed = getSharedPreferences("detox_retro_per_game", 0).edit()
@@ -3405,8 +3643,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 .putBoolean("pg." + hash + ".fill", fillScreen)
                 .putInt("pg." + hash + ".filter", displayFilter);
         if (virtualGamepad != null) {
+            int mode = virtualGamepad.getLeftControlMode();
             ed.putInt("pg." + hash + ".skin", virtualGamepad.getSkinMode())
-              .putBoolean("pg." + hash + ".stick", virtualGamepad.isAnalogStickEnabled());
+              .putInt("pg." + hash + ".leftMode", mode)
+              .putBoolean("pg." + hash + ".stick", mode == RetroVirtualGamepadView.LEFT_MODE_ANALOG);
         }
         ed.apply();
     }
@@ -3416,7 +3656,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         String p = "pg." + hash + ".";
         getSharedPreferences("detox_retro_per_game", 0).edit()
                 .remove(p + "active").remove(p + "fill").remove(p + "filter")
-                .remove(p + "skin").remove(p + "stick").apply();
+                .remove(p + "skin").remove(p + "leftMode").remove(p + "stick").apply();
     }
 
     private void applyPerGameProfileIfSaved(String hash) {
@@ -3426,7 +3666,9 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         fillScreen = pg.getBoolean(p + "fill", fillScreen);
         displayFilter = pg.getInt(p + "filter", displayFilter);
         final int skin = pg.getInt(p + "skin", -1);
-        final boolean stick = pg.getBoolean(p + "stick", false);
+        final int leftMode = pg.contains(p + "leftMode")
+                ? pg.getInt(p + "leftMode", RetroVirtualGamepadView.LEFT_MODE_DPAD)
+                : (pg.getBoolean(p + "stick", false) ? RetroVirtualGamepadView.LEFT_MODE_ANALOG : RetroVirtualGamepadView.LEFT_MODE_DPAD);
         ui.post(() -> {
             if (gameView != null) {
                 gameView.setFillScreen(fillScreen);
@@ -3434,7 +3676,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             }
             if (virtualGamepad != null) {
                 if (skin >= 0) virtualGamepad.setSkinMode(skin);
-                virtualGamepad.setAnalogStickEnabled(stick);
+                virtualGamepad.setLeftControlMode(leftMode);
             }
         });
     }

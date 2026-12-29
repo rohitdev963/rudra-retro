@@ -23,6 +23,14 @@ final class RetroEmulators {
     static boolean isNintendo3dPlatform(String platform){
         return "N64".equals(platform)||"GameCube".equals(platform)||"Wii".equals(platform);
     }
+    static boolean supportsSaveStates(String platform){
+        // Play! (libplay.so) realloc-storms on retro_serialize and SIGSEGVs in CZipInflateStream::Read on load.
+        return !"PS2".equals(platform);
+    }
+    static boolean supportsCheats(String platform){
+        // Verified against prebuilt arm64 binaries: libplay.so and libflycast.so stub retro_cheat_set to a bare ret.
+        return !"PS2".equals(platform)&&!"Dreamcast".equals(platform);
+    }
     static String coreLibrary(String platform){
         if("NES".equals(platform))return "libretro.so";
         if("PlayStation".equals(platform))return "libpcsx_rearmed.so";

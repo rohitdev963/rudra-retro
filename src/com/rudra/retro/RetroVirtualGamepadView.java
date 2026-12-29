@@ -35,6 +35,7 @@ final class RetroVirtualGamepadView extends View {
         void onControlsVisibilityChanged(boolean visible);
         default void onEditModeDone() { }
         default void onAnalogChanged(int ax, int ay) { }
+        default void onLeftModeChanged(int mode) { }
         default void onQuickSaveRequested() { }
         default void onToggleFastForwardRequested() { }
     }
@@ -44,6 +45,10 @@ final class RetroVirtualGamepadView extends View {
     static final int SKIN_PURPLE = 2;
     static final String[] SKIN_LABELS = {"Matte Dark", "SNES Classic", "Atomic Purple"};
     static final String[] HAPTIC_LABELS = {"Off", "Light", "Medium", "Strong"};
+    static final int LEFT_MODE_DPAD = 0;
+    static final int LEFT_MODE_ANALOG = 1;
+    static final String[] LEFT_MODE_LABELS = {"D-Pad", "Analog Stick"};
+    static final String[] LEFT_MODE_SHORT = {"D-PAD", "ANALOG"};
 
     private static final String PREFS_PAD = "detox_retro_gamepad";
     private static final int GROUP_NONE = -1;
@@ -139,6 +144,7 @@ final class RetroVirtualGamepadView extends View {
     private final RectF rectMenu = new RectF(), hitMenu = new RectF();
     private final RectF rectQs = new RectF(), hitQs = new RectF();
     private final RectF rectFf = new RectF(), hitFf = new RectF();
+    private final RectF rectStickMode = new RectF(), hitStickMode = new RectF();
     private final List<Rect> exclusionRects = new ArrayList<>(2);
     private final Rect exclLeft = new Rect(), exclRight = new Rect();
     private int skinMode;
@@ -148,8 +154,12 @@ final class RetroVirtualGamepadView extends View {
     private boolean fastForwardActive;
     private long saveLedFlashUntilMs;
     private final Runnable ledFadeInvalidate = this::invalidate;
-    private boolean analogStickEnabled;
+    private int leftMode = LEFT_MODE_DPAD;
+    private float stickCx, stickCy, stickRadius, stickGrabRadius;
     private float stickKnobX, stickKnobY;
+    private int stickPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int stickModePointerId = MotionEvent.INVALID_POINTER_ID;
+    private boolean stickModePressed;
     private int qsPointerId = MotionEvent.INVALID_POINTER_ID;
     private int ffPointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean qsPressed, ffPressed;
@@ -252,7 +262,16 @@ final class RetroVirtualGamepadView extends View {
         skinMode = padPrefs.getInt("global.skin", SKIN_DARK);
         hapticLevel = Math.max(0, Math.min(3, padPrefs.getInt("global.hapticLevel", 2)));
         clickSoundEnabled = padPrefs.getBoolean("global.clickSound", false);
-        analogStickEnabled = padPrefs.getBoolean(p + "analogStick", false) && isAnalogPlatform(platform);
+        if (isAnalogPlatform(platform)) {
+            if (padPrefs.contains(p + "leftMode")) {
+                leftMode = padPrefs.getInt(p + "leftMode", LEFT_MODE_DPAD) == LEFT_MODE_ANALOG
+                        ? LEFT_MODE_ANALOG : LEFT_MODE_DPAD;
+            } else {
+                leftMode = padPrefs.getBoolean(p + "analogStick", false) ? LEFT_MODE_ANALOG : LEFT_MODE_DPAD;
+            }
+        } else {
+            leftMode = LEFT_MODE_DPAD;
+        }
         for (int i = 0; i < GROUP_COUNT; i++) {
             groupDx[i] = clamp(padPrefs.getFloat(p + GROUP_KEYS[i] + ".dx", 0f), -0.45f, 0.45f);
             groupDy[i] = clamp(padPrefs.getFloat(p + GROUP_KEYS[i] + ".dy", 0f), -0.45f, 0.45f);
@@ -310,15 +329,41 @@ final class RetroVirtualGamepadView extends View {
         invalidate();
     }
 
-    boolean isAnalogStickEnabled() { return analogStickEnabled; }
+    int getLeftControlMode() { return leftMode; }
 
-    void setAnalogStickEnabled(boolean enabled) {
-        analogStickEnabled = enabled && isAnalogPlatform(platform);
-        padPrefs.edit().putBoolean(padPrefPrefix() + "analogStick", analogStickEnabled).apply();
-        stickKnobX = dpadCx;
-        stickKnobY = dpadCy;
-        if (listener != null) listener.onAnalogChanged(0, 0);
+    private boolean showDpadControl() { return leftMode == LEFT_MODE_DPAD || !isAnalogPlatform(platform); }
+
+    private boolean showStickControl() {
+        return isAnalogPlatform(platform) && leftMode == LEFT_MODE_ANALOG;
+    }
+
+    void setLeftControlMode(int mode) {
+        int next = (isAnalogPlatform(platform) && mode == LEFT_MODE_ANALOG) ? LEFT_MODE_ANALOG : LEFT_MODE_DPAD;
+        leftMode = next;
+        padPrefs.edit().putInt(padPrefPrefix() + "leftMode", next)
+                .putBoolean(padPrefPrefix() + "analogStick", next == LEFT_MODE_ANALOG).apply();
+        stickPointerId = MotionEvent.INVALID_POINTER_ID;
+        dpadPointerId = MotionEvent.INVALID_POINTER_ID;
+        if (next == LEFT_MODE_ANALOG) {
+            if ((currentMask & ((1 << BIT_UP) | (1 << BIT_DOWN) | (1 << BIT_LEFT) | (1 << BIT_RIGHT))) != 0) {
+                currentMask &= ~((1 << BIT_UP) | (1 << BIT_DOWN) | (1 << BIT_LEFT) | (1 << BIT_RIGHT));
+                lastDpadMask = 0;
+                lastEmittedMask = currentMask;
+                if (listener != null) listener.onPadMaskChanged(currentMask);
+            }
+        } else {
+            if (listener != null) listener.onAnalogChanged(0, 0);
+        }
+        computeLayout(getWidth(), getHeight());
+        stickKnobX = stickCx;
+        stickKnobY = stickCy;
         invalidate();
+    }
+
+    void cycleLeftControlMode() {
+        if (!isAnalogPlatform(platform)) return;
+        setLeftControlMode(leftMode == LEFT_MODE_ANALOG ? LEFT_MODE_DPAD : LEFT_MODE_ANALOG);
+        if (listener != null) listener.onLeftModeChanged(leftMode);
     }
 
     void setFastForwardActive(boolean active) {
@@ -596,12 +641,15 @@ final class RetroVirtualGamepadView extends View {
         menuPointerId = MotionEvent.INVALID_POINTER_ID;
         qsPointerId = MotionEvent.INVALID_POINTER_ID;
         ffPointerId = MotionEvent.INVALID_POINTER_ID;
+        stickModePointerId = MotionEvent.INVALID_POINTER_ID;
         togglePressed = false;
         menuPressed = false;
         qsPressed = false;
         ffPressed = false;
-        stickKnobX = dpadCx;
-        stickKnobY = dpadCy;
+        stickModePressed = false;
+        stickPointerId = MotionEvent.INVALID_POINTER_ID;
+        stickKnobX = stickCx;
+        stickKnobY = stickCy;
         if (listener != null) listener.onAnalogChanged(0, 0);
         resetPadButtonsOnly();
     }
@@ -679,9 +727,13 @@ final class RetroVirtualGamepadView extends View {
         }
         dpadCx = clamp(dpadCx + groupDx[GROUP_DPAD] * w, safeLeft + dpadRadius * 0.8f, w - safeRight - dpadRadius * 0.8f);
         dpadCy = clamp(dpadCy + groupDy[GROUP_DPAD] * h, safeTop + dpadRadius * 0.8f, h - safeBottom - dpadRadius * 0.8f);
-        if (dpadPointerId == MotionEvent.INVALID_POINTER_ID) {
-            stickKnobX = dpadCx;
-            stickKnobY = dpadCy;
+        stickRadius = dpadRadius;
+        stickCx = dpadCx;
+        stickCy = dpadCy;
+        stickGrabRadius = stickRadius * 1.38f;
+        if (stickPointerId == MotionEvent.INVALID_POINTER_ID) {
+            stickKnobX = stickCx;
+            stickKnobY = stickCy;
         }
         dpadGrabRadius = dpadRadius * 1.38f;
         dpadArmHalfW = dpadRadius * 0.295f;
@@ -747,18 +799,21 @@ final class RetroVirtualGamepadView extends View {
                     Shader.TileMode.CLAMP));
         }
 
-        // Top bezel corner icons: PAD + QS (top-left) and FF + MENU (top-right)
+        // Top bezel corner icons: PAD + QS + [D-PAD/ANALOG/D+ANA] (top-left) and FF + MENU (top-right)
         float chromeH = dp(28);
         float toggleW = dp(48);
         float menuW = dp(44);
         float pillSmW = dp(38);
+        float modeW = dp(56);
         rectToggle.set(safeLeft + edgePad, safeTop + topPad, safeLeft + edgePad + toggleW, safeTop + topPad + chromeH);
         rectQs.set(rectToggle.right + dp(6), safeTop + topPad, rectToggle.right + dp(6) + pillSmW, safeTop + topPad + chromeH);
+        rectStickMode.set(rectQs.right + dp(6), safeTop + topPad, rectQs.right + dp(6) + modeW, safeTop + topPad + chromeH);
         rectMenu.set(w - safeRight - edgePad - menuW, safeTop + topPad, w - safeRight - edgePad, safeTop + topPad + chromeH);
         rectFf.set(rectMenu.left - dp(6) - pillSmW, safeTop + topPad, rectMenu.left - dp(6), safeTop + topPad + chromeH);
         float hitBottomChrome = rectToggle.top + dp(36);
         hitToggle.set(Math.max(0f, rectToggle.left - dp(10)), 0f, rectToggle.right + dp(4), hitBottomChrome);
-        hitQs.set(rectQs.left - dp(2), 0f, rectQs.right + dp(8), hitBottomChrome);
+        hitQs.set(rectQs.left - dp(2), 0f, rectQs.right + dp(3), hitBottomChrome);
+        hitStickMode.set(rectStickMode.left - dp(3), 0f, rectStickMode.right + dp(8), hitBottomChrome);
         hitMenu.set(rectMenu.left - dp(4), 0f, w, hitBottomChrome);
         hitFf.set(rectFf.left - dp(8), 0f, rectFf.right + dp(2), hitBottomChrome);
 
@@ -776,12 +831,13 @@ final class RetroVirtualGamepadView extends View {
             setSystemGestureExclusionRects(exclusionRects);
         }
 
-        // Shoulder triggers directly beneath top corner pills (plus user drag offsets)
+        // Shoulder triggers directly beneath top corner pills (plus user drag offsets).
+        // Extra portrait clearance prevents L2/R2 from touching D-Pad Up or Triangle.
         float shoulderW = (hasWideBezels
                 ? clamp(minBezelUsable * 0.72f, dp(72), dp(104))
                 : clamp(dpadRadius * 1.24f, dp(68), dp(92))) * (0.85f + 0.15f * padScale);
         float shoulderH = dp(30) * (0.85f + 0.15f * padScale);
-        float shoulderTop = isPortrait ? (h - safeBottom - dp(192) - dpadRadius) : (safeTop + dp(48));
+        float shoulderTop = isPortrait ? (h - safeBottom - dp(hasTriggers ? 222 : 196) - dpadRadius) : (safeTop + dp(48));
         float baseLeftX = hasWideBezels ? (safeLeft + leftUsable * 0.5f - shoulderW * 0.5f) : (safeLeft + edgePad);
         float baseRightX = hasWideBezels ? (w - safeRight - rightUsable * 0.5f + shoulderW * 0.5f) : (w - safeRight - edgePad);
         float l1Left = clamp(baseLeftX + groupDx[GROUP_L1] * w, safeLeft, w - safeRight - shoulderW);
@@ -1049,14 +1105,30 @@ final class RetroVirtualGamepadView extends View {
                 invalidate();
                 return true;
             }
+            if (controlsVisible && isAnalogPlatform(platform) && hitStickMode.contains(x, y)) {
+                stickModePointerId = actionPointerId;
+                stickModePressed = true;
+                performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                invalidate();
+                return true;
+            }
             if (!controlsVisible) {
                 return false;
             }
             cancelVisibilityFade();
-            float dx = x - dpadCx;
-            float dy = y - dpadCy;
-            if (dpadPointerId == MotionEvent.INVALID_POINTER_ID && (dx * dx + dy * dy) <= dpadGrabRadius * dpadGrabRadius) {
-                dpadPointerId = actionPointerId;
+            if (showStickControl()) {
+                float sx = x - stickCx;
+                float sy = y - stickCy;
+                if (stickPointerId == MotionEvent.INVALID_POINTER_ID && (sx * sx + sy * sy) <= stickGrabRadius * stickGrabRadius) {
+                    stickPointerId = actionPointerId;
+                }
+            }
+            if (showDpadControl() && actionPointerId != stickPointerId) {
+                float dx = x - dpadCx;
+                float dy = y - dpadCy;
+                if (dpadPointerId == MotionEvent.INVALID_POINTER_ID && (dx * dx + dy * dy) <= dpadGrabRadius * dpadGrabRadius) {
+                    dpadPointerId = actionPointerId;
+                }
             }
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (togglePointerId != MotionEvent.INVALID_POINTER_ID) {
@@ -1074,6 +1146,10 @@ final class RetroVirtualGamepadView extends View {
             if (ffPointerId != MotionEvent.INVALID_POINTER_ID) {
                 int idx = event.findPointerIndex(ffPointerId);
                 ffPressed = idx >= 0 && hitFf.contains(event.getX(idx), event.getY(idx));
+            }
+            if (stickModePointerId != MotionEvent.INVALID_POINTER_ID) {
+                int idx = event.findPointerIndex(stickModePointerId);
+                stickModePressed = idx >= 0 && hitStickMode.contains(event.getX(idx), event.getY(idx));
             }
             if (!controlsVisible && togglePointerId == MotionEvent.INVALID_POINTER_ID && menuPointerId == MotionEvent.INVALID_POINTER_ID) {
                 return false;
@@ -1121,11 +1197,24 @@ final class RetroVirtualGamepadView extends View {
                 if (fire && listener != null) listener.onToggleFastForwardRequested();
                 invalidate();
             }
+            if (actionPointerId == stickModePointerId) {
+                float x = event.getX(actionIndex);
+                float y = event.getY(actionIndex);
+                boolean fire = stickModePressed && hitStickMode.contains(x, y);
+                stickModePointerId = MotionEvent.INVALID_POINTER_ID;
+                stickModePressed = false;
+                if (fire) cycleLeftControlMode();
+                invalidate();
+                return true;
+            }
+            if (actionPointerId == stickPointerId) {
+                stickPointerId = MotionEvent.INVALID_POINTER_ID;
+                stickKnobX = stickCx;
+                stickKnobY = stickCy;
+                if (listener != null) listener.onAnalogChanged(0, 0);
+            }
             if (actionPointerId == dpadPointerId) {
                 dpadPointerId = MotionEvent.INVALID_POINTER_ID;
-                stickKnobX = dpadCx;
-                stickKnobY = dpadCy;
-                if (analogStickEnabled && listener != null) listener.onAnalogChanged(0, 0);
             }
         } else if (action == MotionEvent.ACTION_CANCEL) {
             resetInputState();
@@ -1158,22 +1247,22 @@ final class RetroVirtualGamepadView extends View {
                 float x = event.getX(i);
                 float y = event.getY(i);
 
-                if (pid == dpadPointerId) {
-                    if (analogStickEnabled) {
-                        float dx = x - dpadCx, dy = y - dpadCy;
-                        float maxR = dpadRadius * 0.72f;
-                        float dist = (float) Math.sqrt(dx * dx + dy * dy);
-                        float mag = Math.min(1f, dist / Math.max(1f, maxR));
-                        float nx = dist > 0.5f ? dx / dist : 0f;
-                        float ny = dist > 0.5f ? dy / dist : 0f;
-                        stickKnobX = dpadCx + nx * maxR * mag;
-                        stickKnobY = dpadCy + ny * maxR * mag;
-                        if (listener != null) {
-                            listener.onAnalogChanged(Math.round(nx * mag * 32767f), Math.round(ny * mag * 32767f));
-                        }
-                        ownsAnyPointer = true;
-                        continue;
+                if (pid == stickPointerId && showStickControl()) {
+                    float dx = x - stickCx, dy = y - stickCy;
+                    float maxR = stickRadius * 0.72f;
+                    float dist = (float) Math.sqrt(dx * dx + dy * dy);
+                    float mag = Math.min(1f, dist / Math.max(1f, maxR));
+                    float nx = dist > 0.5f ? dx / dist : 0f;
+                    float ny = dist > 0.5f ? dy / dist : 0f;
+                    stickKnobX = stickCx + nx * maxR * mag;
+                    stickKnobY = stickCy + ny * maxR * mag;
+                    if (listener != null) {
+                        listener.onAnalogChanged(Math.round(nx * mag * 32767f), Math.round(ny * mag * 32767f));
                     }
+                    ownsAnyPointer = true;
+                    continue;
+                }
+                if (pid == dpadPointerId && showDpadControl()) {
                     newDpad |= resolveDpadMask(x - dpadCx, y - dpadCy);
                     ownsAnyPointer = true;
                     continue;
@@ -1225,7 +1314,8 @@ final class RetroVirtualGamepadView extends View {
             lastEmittedMask = newMask;
             if (listener != null) listener.onPadMaskChanged(newMask);
         }
-        if (changed || togglePressed || menuPressed || qsPressed || ffPressed || (analogStickEnabled && dpadPointerId != MotionEvent.INVALID_POINTER_ID)) {
+        if (changed || togglePressed || menuPressed || qsPressed || ffPressed || stickModePressed
+                || (showStickControl() && stickPointerId != MotionEvent.INVALID_POINTER_ID)) {
             invalidate();
         }
         return ownsAnyPointer;
@@ -1264,10 +1354,11 @@ final class RetroVirtualGamepadView extends View {
             drawHardwareBezelDetails(canvas, a);
         }
 
-        if (analogStickEnabled) {
-            drawAnalogStick(canvas, a);
-        } else {
+        if (showDpadControl()) {
             drawUnifiedDpad(canvas, a);
+        }
+        if (showStickControl()) {
+            drawAnalogStick(canvas, a);
         }
         drawMatteFaceButtons(canvas, a);
         if (hasShoulders) {
@@ -1401,7 +1492,7 @@ final class RetroVirtualGamepadView extends View {
             canvas.drawRoundRect(rectQs, r, r, fillPaint);
             strokePaint.setColor(qsPressed ? 0x66FFFFFF : idleStroke);
             canvas.drawRoundRect(rectQs, r, r, strokePaint);
-            textPaint.setTextSize(dp(10f));
+            textPaint.setTextSize(dp(10.5f));
             textPaint.setColor(0xDCE8E8EE);
             canvas.drawText("QS", rectQs.centerX(), rectQs.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f, textPaint);
 
@@ -1411,18 +1502,30 @@ final class RetroVirtualGamepadView extends View {
             canvas.drawRoundRect(rectFf, r, r, strokePaint);
             textPaint.setColor(fastForwardActive ? 0xFF0E0E10 : 0xDCE8E8EE);
             canvas.drawText("FF", rectFf.centerX(), rectFf.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f, textPaint);
+
+            if (isAnalogPlatform(platform)) {
+                boolean activeAnalog = leftMode != LEFT_MODE_DPAD;
+                fillPaint.setColor(activeAnalog ? 0xFF232833 : (stickModePressed ? 0xFF3A3A44 : idleFill));
+                canvas.drawRoundRect(rectStickMode, r, r, fillPaint);
+                strokePaint.setColor(activeAnalog ? 0x77FFFFFF : (stickModePressed ? 0x66FFFFFF : idleStroke));
+                canvas.drawRoundRect(rectStickMode, r, r, strokePaint);
+                textPaint.setTextSize(dp(10.2f));
+                textPaint.setColor(activeAnalog ? 0xFFF5F5F7 : 0xDCE8E8EE);
+                canvas.drawText(LEFT_MODE_SHORT[leftMode], rectStickMode.centerX(),
+                        rectStickMode.centerY() - (textPaint.descent() + textPaint.ascent()) * 0.5f, textPaint);
+            }
         }
     }
 
     private void drawAnalogStick(Canvas canvas, float a) {
-        float wellR = dpadRadius * 0.96f;
+        float wellR = stickRadius * 0.96f;
         fillPaint.setColor(withAlpha(skinMode == SKIN_SNES ? 0x383840 : 0x0E0E12, a, hasWideBezels ? 0xFF : 0x80));
-        canvas.drawCircle(dpadCx, dpadCy, wellR, fillPaint);
+        canvas.drawCircle(stickCx, stickCy, wellR, fillPaint);
         strokePaint.setStrokeWidth(Math.max(1f, dp(1.1f)));
         strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x22));
-        canvas.drawCircle(dpadCx, dpadCy, wellR, strokePaint);
+        canvas.drawCircle(stickCx, stickCy, wellR, strokePaint);
 
-        float knobR = dpadRadius * 0.52f;
+        float knobR = stickRadius * 0.52f;
         shadowPaint.setColor(withAlpha(0x000000, a, 0x80));
         canvas.drawCircle(stickKnobX, stickKnobY + dp(2.4f), knobR, shadowPaint);
         int capCol = skinMode == SKIN_SNES ? 0x585862 : (skinMode == SKIN_PURPLE ? 0x503A88 : 0x2E2E37);
@@ -1624,16 +1727,32 @@ final class RetroVirtualGamepadView extends View {
         canvas.restore();
     }
 
-    /** Sculpted Delta/Analogue-inspired handheld deck plate, speaker grille & Power LED for portrait play. */
+    /** Sculpted Analogue Pocket-inspired handheld deck plate, machined rim, speaker grille & Power LED. */
     private void drawPortraitHandheldDeck(Canvas canvas, float a) {
-        float deckTop = getHeight() * 0.625f;
-        int deckCol = skinMode == SKIN_SNES ? 0x26262E : (skinMode == SKIN_PURPLE ? 0x1D1333 : 0x131318);
-        fillPaint.setColor(withAlpha(deckCol, a, 0xF5));
-        canvas.drawRect(0f, deckTop, getWidth(), getHeight(), fillPaint);
-        // Subtle chamfered top deck seam
+        float w = getWidth(), h = getHeight();
+        float deckTop = h * 0.625f;
+        int deckColTop = skinMode == SKIN_SNES ? 0x292A33 : (skinMode == SKIN_PURPLE ? 0x1D1333 : 0x17181E);
+        int deckColBot = skinMode == SKIN_SNES ? 0x1E1F26 : (skinMode == SKIN_PURPLE ? 0x120B21 : 0x0E0F13);
+        fillPaint.setShader(new LinearGradient(0f, deckTop, 0f, h,
+                withAlpha(deckColTop, a, 0xFA),
+                withAlpha(deckColBot, a, 0xFF),
+                Shader.TileMode.CLAMP));
+        canvas.drawRect(0f, deckTop, w, h, fillPaint);
+        fillPaint.setShader(null);
+        // Subtle machined top shoulder bevel & recessed specular hairline
         strokePaint.setStrokeWidth(Math.max(1f, dp(1f)));
-        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x1C));
-        canvas.drawLine(0f, deckTop, getWidth(), deckTop, strokePaint);
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x28));
+        canvas.drawLine(dp(18), deckTop + 0.5f, w - dp(18), deckTop + 0.5f, strokePaint);
+        strokePaint.setStrokeWidth(Math.max(1f, dp(0.8f)));
+        strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x10));
+        canvas.drawLine(0f, deckTop + dp(2), w, deckTop + dp(2), strokePaint);
+        // Subtle recessed inner console bezel corners flanking the lower deck
+        float padX = dp(10), padTop = deckTop + dp(10), padBot = h - Math.max(dp(10), safeBottom * 0.4f);
+        if (padBot > padTop + dp(40)) {
+            tmpRect.set(padX, padTop, w - padX, padBot);
+            strokePaint.setColor(withAlpha(0xFFFFFF, a, 0x0D));
+            canvas.drawRoundRect(tmpRect, dp(22), dp(22), strokePaint);
+        }
         drawHardwareBezelDetails(canvas, a);
     }
 

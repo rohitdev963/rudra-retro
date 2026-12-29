@@ -1,5 +1,8 @@
 package com.rudra.retro;
 
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
 import android.graphics.LinearGradient;
@@ -10,7 +13,9 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Distinct real-hardware console & utility silhouettes for Retro Station dropdowns & pills.
@@ -132,8 +137,127 @@ final class ConsoleGlyphDrawable extends Drawable {
         stroke.setStrokeJoin(Paint.Join.ROUND);
     }
 
+    private static int blendRgb(int a, int b, float t) {
+        float k = Math.max(0f, Math.min(1f, t));
+        int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+        int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+        int rr = Math.round(ar + (br - ar) * k);
+        int rg = Math.round(ag + (bg - ag) * k);
+        int rb = Math.round(ab + (bb - ab) * k);
+        return 0xFF000000 | (rr << 16) | (rg << 8) | rb;
+    }
+
     @Override public int getIntrinsicWidth() { return Math.round((badgeMode ? 36 : 22) * density); }
     @Override public int getIntrinsicHeight() { return Math.round((badgeMode ? 36 : 22) * density); }
+
+    private static final Map<String, Bitmap> HARDWARE_CACHE = new HashMap<>();
+
+    static String hardwareDrawableName(String rawLabel) {
+        String key = rawLabel == null ? "" : rawLabel.toLowerCase(Locale.ROOT);
+        if (key.contains("all console") || key.startsWith("all ") || key.equals("all")) return null;
+        if (key.contains("fav") || key.contains("recent") || key.contains("sort:") || key.contains("a–z") || key.contains("a-z") || key.contains("alphabet")) return null;
+        if (key.contains("snes") || key.contains("super nintendo") || key.contains("sfc")) return "sys_snes";
+        if (key.contains("nes") && !key.contains("genesis")) return "sys_nes";
+        if (key.contains("gba") || key.contains("advance")) return "sys_gba";
+        if (key.contains("gbc") || key.contains("game boy color")) return "sys_gbc";
+        if (key.equals("gb") || key.startsWith("gb ") || key.contains("game boy")) return "sys_gb";
+        if (key.contains("genesis") || key.contains("mega drive") || key.equals("md") || key.contains("sega cd") || key.equals("mcd")) return "sys_genesis";
+        if (key.contains("game gear") || key.equals("gg") || key.startsWith("gg ")) return "sys_gg";
+        if (key.contains("sms") || key.contains("master") || key.contains("sg-1000") || key.equals("sg1k")) return "sys_sms";
+        if (key.contains("cps3")) return "sys_cps3";
+        if (key.contains("cps2")) return "sys_cps2";
+        if (key.contains("cps")) return "sys_cps1";
+        if (key.contains("neo")) return "sys_neogeo";
+        if (key.contains("arcade") || key.contains("fbneo") || key.contains("mame")) return "sys_arcade";
+        if (key.contains("psp")) return "sys_psp";
+        if (key.contains("ps2") || key.contains("playstation 2")) return "sys_ps2";
+        if (key.contains("ps1") || key.contains("psx") || key.contains("playstation")) return "sys_ps1";
+        if (key.contains("nds") || key.equals("ds") || key.contains("nintendo ds")) return "sys_nds";
+        if (key.contains("dreamcast") || key.equals("dc")) return "sys_dreamcast";
+        if (key.contains("saturn")) return "sys_saturn";
+        if (key.contains("gamecube") || key.equals("gc")) return "sys_gc";
+        if (key.contains("wii")) return "sys_wii";
+        if (key.contains("n64") || key.contains("nintendo 64")) return "sys_n64";
+        return null;
+    }
+
+    static Bitmap hardwareBitmap(Context ctx, String rawLabel) {
+        if (ctx == null) return null;
+        String name = hardwareDrawableName(rawLabel);
+        if (name == null) return null;
+        synchronized (HARDWARE_CACHE) {
+            if (HARDWARE_CACHE.containsKey(name)) return HARDWARE_CACHE.get(name);
+            int resId = ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
+            if (resId == 0) {
+                HARDWARE_CACHE.put(name, null);
+                return null;
+            }
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inScaled = false;
+            Bitmap bmp = BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
+            HARDWARE_CACHE.put(name, bmp);
+            return bmp;
+        }
+    }
+
+    static int brandAccentFor(String rawLabel) {
+        String key = rawLabel == null ? "" : rawLabel.toLowerCase(Locale.ROOT);
+        if (key.contains("all console") || key.startsWith("all ") || key.equals("all")) return 0xFFF5F5F7;
+        if (key.contains("snes") || key.contains("super nintendo") || key.contains("sfc")) return 0xFF8E72F5;
+        if (key.contains("nes") && !key.contains("genesis")) return 0xFFE5484D;
+        if (key.contains("gba") || key.contains("advance")) return 0xFF8170F2;
+        if (key.contains("gbc") || key.contains("game boy color")) return 0xFFD968EB;
+        if (key.equals("gb") || key.startsWith("gb ") || key.contains("game boy")) return 0xFF93C44D;
+        if (key.contains("genesis") || key.contains("mega drive") || key.equals("md")
+                || key.contains("sega cd") || key.equals("mcd")) return 0xFF3E99E6;
+        if (key.contains("game gear") || key.equals("gg") || key.startsWith("gg ")
+                || key.contains("sms") || key.contains("master") || key.contains("sg-1000") || key.equals("sg1k")) return 0xFF2CB5C9;
+        if (key.contains("cps3")) return 0xFFF05276;
+        if (key.contains("cps2")) return 0xFF3CB2EC;
+        if (key.contains("cps")) return 0xFFEC8439;
+        if (key.contains("neo")) return 0xFFEBC034;
+        if (key.contains("arcade") || key.contains("fbneo") || key.contains("mame")) return 0xFFEC8439;
+        if (key.contains("psp")) return 0xFF35B5D2;
+        if (key.contains("ps2") || key.contains("playstation 2")) return 0xFF4B83F2;
+        if (key.contains("ps1") || key.contains("psx") || key.contains("playstation")) return 0xFF6C9BE6;
+        if (key.contains("nds") || key.equals("ds") || key.contains("nintendo ds")) return 0xFF2EC4B6;
+        if (key.contains("dreamcast") || key.equals("dc") || key.contains("saturn")) return 0xFFF0823E;
+        if (key.contains("gamecube") || key.contains("wii") || key.equals("gc")) return 0xFF9C7DF2;
+        if (key.contains("n64") || key.contains("nintendo 64")) return 0xFF38C172;
+        if (key.contains("fav")) return 0xFFF5B942;
+        if (key.contains("recent") || key.contains("last") || key.contains("played")) return 0xFF34D399;
+        if (key.contains("a–z") || key.contains("a-z") || key.contains("alphabet")) return 0xFF60A5FA;
+        return 0xFF94A3B8;
+    }
+
+    static String eraTagFor(String rawLabel) {
+        String key = rawLabel == null ? "" : rawLabel.toLowerCase(Locale.ROOT);
+        if (key.contains("snes") || key.contains("super nintendo") || key.contains("sfc")) return "16-bit";
+        if (key.contains("nes") && !key.contains("genesis")) return "8-bit";
+        if (key.contains("gba") || key.contains("advance")) return "32-bit";
+        if (key.contains("gbc")) return "Color";
+        if (key.equals("gb") || key.startsWith("gb ") || key.contains("game boy")) return "8-bit";
+        if (key.contains("genesis") || key.contains("mega drive") || key.equals("md")
+                || key.contains("sega cd") || key.equals("mcd")) return "16-bit";
+        if (key.contains("game gear") || key.contains("sms") || key.contains("master") || key.contains("sg-1000")) return "8-bit";
+        if (key.contains("cps")) return "Capcom";
+        if (key.contains("neo")) return "SNK";
+        if (key.contains("arcade") || key.contains("fbneo") || key.contains("mame")) return "Classic";
+        if (key.contains("psp")) return "Portable";
+        if (key.contains("ps2") || key.contains("playstation 2")) return "128-bit";
+        if (key.contains("ps1") || key.contains("psx") || key.contains("playstation")) return "32-bit";
+        if (key.contains("nds") || key.equals("ds") || key.contains("nintendo ds")) return "Dual";
+        if (key.contains("dreamcast") || key.equals("dc")) return "128-bit";
+        if (key.contains("saturn")) return "32-bit";
+        if (key.contains("gamecube") || key.contains("wii") || key.equals("gc")) return "128-bit";
+        if (key.contains("n64") || key.contains("nintendo 64")) return "64-bit";
+        if (key.contains("fav")) return "Saved";
+        return "";
+    }
+
+    int getKindColor() {
+        return brandAccentFor(kind == KIND_ALL ? "all" : "");
+    }
 
     @Override public void draw(Canvas canvas) {
         Rect b = getBounds();
@@ -142,9 +266,13 @@ final class ConsoleGlyphDrawable extends Drawable {
         int fg = scaleAlpha(badgeMode ? 0xFFF8FAFC : color, alpha);
         int bg = scaleAlpha(badgeMode ? badgeCut : 0xFF0C111B, alpha);
         if (badgeMode) {
+            // Deep anodized metal tile tinted subtly toward each console's real hardware color
+            int metalTop = kind == KIND_ALL ? 0xFF2E313B : blendRgb(0xFF1F212A, badgeTop, 0.56f);
+            int metalBot = kind == KIND_ALL ? 0xFF191B22 : blendRgb(0xFF121319, badgeBot, 0.52f);
+            int metalRim = kind == KIND_ALL ? 0x38FFFFFF : ((blendRgb(badgeStroke, 0xFFFFFFFF, 0.18f) & 0x00FFFFFF) | 0x6E000000);
             if (badgeShader == null || shaderW != b.width() || shaderH != b.height()) {
                 badgeShader = new LinearGradient(b.left, b.top, b.right, b.bottom,
-                        badgeTop, badgeBot, Shader.TileMode.CLAMP);
+                        metalTop, metalBot, Shader.TileMode.CLAMP);
                 shaderW = b.width();
                 shaderH = b.height();
             }
@@ -156,23 +284,25 @@ final class ConsoleGlyphDrawable extends Drawable {
             badgePaint.setAlpha(alpha);
             canvas.drawRoundRect(r, rx, rx, badgePaint);
             badgePaint.setShader(null);
-            // Crisp top specular gloss sheen
-            badgePaint.setColor(scaleAlpha(0x28FFFFFF, alpha));
-            r.set(b.left + pad * 2.2f, b.top + pad * 2.0f, b.right - pad * 2.2f, b.top + glyphSize * 0.44f);
-            canvas.drawRoundRect(r, rx * 0.72f, rx * 0.72f, badgePaint);
-            // Subtle rim border
+            // Crisp 1px top specular hairline sheen
             badgePaint.setStyle(Paint.Style.STROKE);
+            badgePaint.setStrokeWidth(Math.max(1f, density * 0.9f));
+            badgePaint.setColor(scaleAlpha(0x3DFFFFFF, alpha));
+            canvas.drawLine(b.left + rx * 0.85f, b.top + pad + 0.5f, b.right - rx * 0.85f, b.top + pad + 0.5f, badgePaint);
+            // Tinted metallic rim border
             badgePaint.setStrokeWidth(Math.max(1f, glyphSize * 0.035f));
-            badgePaint.setColor(scaleAlpha(badgeStroke, alpha));
+            badgePaint.setColor(scaleAlpha(metalRim, alpha));
             r.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
             canvas.drawRoundRect(r, rx, rx, badgePaint);
-            glyphSize *= 0.68f;
+            fg = scaleAlpha(0xFFF6F7FA, alpha);
+            bg = scaleAlpha(metalBot, alpha);
+            glyphSize *= 0.66f;
         }
         float u = glyphSize / 24f;
         float ox = b.exactCenterX() - 12f * u;
         float oy = b.exactCenterY() - 12f * u;
 
-        int soft = scaleAlpha(badgeMode ? 0xFFF8FAFC : color, Math.round(alpha * 0.48f));
+        int soft = scaleAlpha(badgeMode ? fg : color, Math.round(alpha * 0.48f));
         fill.setColor(fg);
         cut.setColor(bg);
         stroke.setColor(fg);
