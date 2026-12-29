@@ -2,19 +2,19 @@ package com.rudra.retro;
 
 import android.graphics.Canvas;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import java.util.Locale;
 
 /**
- * Distinct real-hardware console & utility silhouettes for Retro Station dropdowns.
- * Every major console (NES, SNES, GB, GBC, GBA, Genesis, Game Gear, Arcade, CPS2, PS1, PSP, N64)
- * renders its own recognizable hardware silhouette with zero allocations in draw(),
- * zero clipPath/blur, and 0% idle CPU.
+ * Distinct real-hardware console & utility silhouettes for Retro Station dropdowns & pills.
+ * Supports both monochrome pill mode and rich full-color branded hardware badges (zero allocations in draw()).
  */
 final class ConsoleGlyphDrawable extends Drawable {
     private static final int KIND_ALL = 0;
@@ -37,64 +37,92 @@ final class ConsoleGlyphDrawable extends Drawable {
     private static final int KIND_FAV = 13;
     private static final int KIND_RECENT = 14;
     private static final int KIND_SORT = 15;
+    private static final int KIND_ALPHA = 20;
 
     private final int kind;
     private final int color;
     private final float density;
+    private final boolean badgeMode;
+    private final int badgeTop, badgeBot, badgeStroke, badgeCut;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint cut = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint badgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
     private final Path p = new Path();
+    private Shader badgeShader;
+    private int shaderW = -1, shaderH = -1;
     private int alpha = 255;
 
     ConsoleGlyphDrawable(String rawLabel, int color, float density) {
+        this(rawLabel, color, density, false);
+    }
+
+    ConsoleGlyphDrawable(String rawLabel, float density, boolean badgeMode) {
+        this(rawLabel, 0xFFF8FAFC, density, badgeMode);
+    }
+
+    private ConsoleGlyphDrawable(String rawLabel, int color, float density, boolean badgeMode) {
         this.color = color;
         this.density = Math.max(0.5f, density);
+        this.badgeMode = badgeMode;
         String key = rawLabel == null ? "" : rawLabel.toLowerCase(Locale.ROOT);
         int k = KIND_SORT;
+        int bt = 0xFF334155, bb = 0xFF1E293B, bs = 0x6694A3B8, bc = 0xFF162032;
         if (key.contains("all console") || key.startsWith("all ") || key.equals("all")) {
-            k = KIND_ALL;
+            k = KIND_ALL; bt = 0xFF334155; bb = 0xFF131B2A; bs = 0x7094A3B8; bc = 0xFF1C273A;
         } else if (key.contains("snes") || key.contains("super nintendo") || key.contains("sfc")) {
-            k = KIND_SNES;
+            k = KIND_SNES; bt = 0xFF7C3AED; bb = 0xFF3B0764; bs = 0x80C4B5FD; bc = 0xFF4C1D95;
         } else if (key.contains("nes") && !key.contains("genesis")) {
-            k = KIND_NES;
+            k = KIND_NES; bt = 0xFFDC2626; bb = 0xFF7F1D1D; bs = 0x80FCA5A5; bc = 0xFF7F1D1D;
         } else if (key.contains("gba") || key.contains("advance")) {
-            k = KIND_GBA;
+            k = KIND_GBA; bt = 0xFF4F46E5; bb = 0xFF1E1B4B; bs = 0x80A5B4FC; bc = 0xFF312E81;
         } else if (key.contains("gbc") || key.contains("game boy color")) {
-            k = KIND_GBC;
+            k = KIND_GBC; bt = 0xFFC026D3; bb = 0xFF4A044E; bs = 0x80F0ABFC; bc = 0xFF701A75;
         } else if (key.equals("gb") || key.startsWith("gb ") || key.contains("game boy")) {
-            k = KIND_GB;
+            k = KIND_GB; bt = 0xFF65A30D; bb = 0xFF284208; bs = 0x80BEF264; bc = 0xFF365314;
         } else if (key.contains("genesis") || key.contains("mega drive") || key.equals("md")
                 || key.contains("sega cd") || key.equals("mcd")) {
-            k = KIND_GENESIS;
+            k = KIND_GENESIS; bt = 0xFF0284C7; bb = 0xFF082F49; bs = 0x807DD3FC; bc = 0xFF0C4A6E;
         } else if (key.contains("game gear") || key.equals("gg") || key.startsWith("gg ")
                 || key.contains("sms") || key.contains("master") || key.contains("sg-1000") || key.equals("sg1k")) {
-            k = KIND_GAMEGEAR;
+            k = KIND_GAMEGEAR; bt = 0xFF0891B2; bb = 0xFF083344; bs = 0x8067E8F9; bc = 0xFF155E75;
+        } else if (key.contains("cps3")) {
+            k = KIND_CPS; bt = 0xFFE11D48; bb = 0xFF4C0519; bs = 0x80FDA4AF; bc = 0xFF881337;
+        } else if (key.contains("cps2")) {
+            k = KIND_CPS; bt = 0xFF0EA5E9; bb = 0xFF0C4A6E; bs = 0x807DD3FC; bc = 0xFF075985;
         } else if (key.contains("cps")) {
-            k = KIND_CPS;
-        } else if (key.contains("arcade") || key.contains("neo") || key.contains("fbneo") || key.contains("mame")) {
-            k = KIND_ARCADE;
+            k = KIND_CPS; bt = 0xFFEA580C; bb = 0xFF7C2D12; bs = 0x80FDBA74; bc = 0xFF9A3412;
+        } else if (key.contains("neo")) {
+            k = KIND_ARCADE; bt = 0xFFCA8A04; bb = 0xFF713F12; bs = 0x80FDE047; bc = 0xFF854D0E;
+        } else if (key.contains("arcade") || key.contains("fbneo") || key.contains("mame")) {
+            k = KIND_ARCADE; bt = 0xFFEA580C; bb = 0xFF6B240E; bs = 0x80FDBA74; bc = 0xFF7C2D12;
         } else if (key.contains("psp")) {
-            k = KIND_PSP;
+            k = KIND_PSP; bt = 0xFF0284C7; bb = 0xFF0F172A; bs = 0x807DD3FC; bc = 0xFF1E293B;
         } else if (key.contains("ps2") || key.contains("playstation 2")) {
-            k = KIND_PS2;
+            k = KIND_PS2; bt = 0xFF1D4ED8; bb = 0xFF0B112B; bs = 0x8060A5FA; bc = 0xFF172554;
         } else if (key.contains("ps1") || key.contains("psx") || key.contains("playstation")) {
-            k = KIND_PS1;
+            k = KIND_PS1; bt = 0xFF2563EB; bb = 0xFF172554; bs = 0x8093C5FD; bc = 0xFF1E3A8A;
         } else if (key.contains("nds") || key.equals("ds") || key.contains("nintendo ds")) {
-            k = KIND_NDS;
+            k = KIND_NDS; bt = 0xFF0D9488; bb = 0xFF042F2E; bs = 0x805EEAD4; bc = 0xFF115E59;
         } else if (key.contains("dreamcast") || key.equals("dc") || key.contains("saturn")) {
-            k = KIND_DC;
+            k = KIND_DC; bt = 0xFFF97316; bb = 0xFF7C2D12; bs = 0x80FDBA74; bc = 0xFF9A3412;
         } else if (key.contains("gamecube") || key.contains("wii") || key.equals("gc")) {
-            k = KIND_GC;
+            k = KIND_GC; bt = 0xFF8B5CF6; bb = 0xFF2E1065; bs = 0x80C4B5FD; bc = 0xFF4C1D95;
         } else if (key.contains("n64") || key.contains("nintendo 64")) {
-            k = KIND_N64;
+            k = KIND_N64; bt = 0xFF16A34A; bb = 0xFF052E16; bs = 0x8086EFAC; bc = 0xFF14532D;
         } else if (key.contains("fav")) {
-            k = KIND_FAV;
+            k = KIND_FAV; bt = 0xFFF59E0B; bb = 0xFF78350F; bs = 0x80FDE68A; bc = 0xFF92400E;
         } else if (key.contains("recent") || key.contains("last") || key.contains("played")) {
-            k = KIND_RECENT;
+            k = KIND_RECENT; bt = 0xFF10B981; bb = 0xFF064E3B; bs = 0x806EE7B7; bc = 0xFF065F46;
+        } else if (key.contains("a–z") || key.contains("a-z") || key.contains("alphabet")) {
+            k = KIND_ALPHA; bt = 0xFF3B82F6; bb = 0xFF1E3A8A; bs = 0x8093C5FD; bc = 0xFF1D4ED8;
         }
         this.kind = k;
+        this.badgeTop = bt;
+        this.badgeBot = bb;
+        this.badgeStroke = bs;
+        this.badgeCut = bc;
         fill.setStyle(Paint.Style.FILL);
         fill.setStrokeCap(Paint.Cap.ROUND);
         cut.setStyle(Paint.Style.FILL);
@@ -104,19 +132,47 @@ final class ConsoleGlyphDrawable extends Drawable {
         stroke.setStrokeJoin(Paint.Join.ROUND);
     }
 
-    @Override public int getIntrinsicWidth() { return Math.round(22 * density); }
-    @Override public int getIntrinsicHeight() { return Math.round(22 * density); }
+    @Override public int getIntrinsicWidth() { return Math.round((badgeMode ? 36 : 22) * density); }
+    @Override public int getIntrinsicHeight() { return Math.round((badgeMode ? 36 : 22) * density); }
 
     @Override public void draw(Canvas canvas) {
         Rect b = getBounds();
         if (b.isEmpty()) return;
-        float u = Math.min(b.width(), b.height()) / 24f;
+        float glyphSize = Math.min(b.width(), b.height());
+        int fg = scaleAlpha(badgeMode ? 0xFFF8FAFC : color, alpha);
+        int bg = scaleAlpha(badgeMode ? badgeCut : 0xFF0C111B, alpha);
+        if (badgeMode) {
+            if (badgeShader == null || shaderW != b.width() || shaderH != b.height()) {
+                badgeShader = new LinearGradient(b.left, b.top, b.right, b.bottom,
+                        badgeTop, badgeBot, Shader.TileMode.CLAMP);
+                shaderW = b.width();
+                shaderH = b.height();
+            }
+            float rx = glyphSize * 0.28f;
+            float pad = Math.max(1f, glyphSize * 0.03f);
+            r.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+            badgePaint.setStyle(Paint.Style.FILL);
+            badgePaint.setShader(badgeShader);
+            badgePaint.setAlpha(alpha);
+            canvas.drawRoundRect(r, rx, rx, badgePaint);
+            badgePaint.setShader(null);
+            // Crisp top specular gloss sheen
+            badgePaint.setColor(scaleAlpha(0x28FFFFFF, alpha));
+            r.set(b.left + pad * 2.2f, b.top + pad * 2.0f, b.right - pad * 2.2f, b.top + glyphSize * 0.44f);
+            canvas.drawRoundRect(r, rx * 0.72f, rx * 0.72f, badgePaint);
+            // Subtle rim border
+            badgePaint.setStyle(Paint.Style.STROKE);
+            badgePaint.setStrokeWidth(Math.max(1f, glyphSize * 0.035f));
+            badgePaint.setColor(scaleAlpha(badgeStroke, alpha));
+            r.set(b.left + pad, b.top + pad, b.right - pad, b.bottom - pad);
+            canvas.drawRoundRect(r, rx, rx, badgePaint);
+            glyphSize *= 0.68f;
+        }
+        float u = glyphSize / 24f;
         float ox = b.exactCenterX() - 12f * u;
         float oy = b.exactCenterY() - 12f * u;
 
-        int fg = scaleAlpha(color, alpha);
-        int bg = scaleAlpha(0xFF0C111B, alpha);
-        int soft = scaleAlpha(color, Math.round(alpha * 0.48f));
+        int soft = scaleAlpha(badgeMode ? 0xFFF8FAFC : color, Math.round(alpha * 0.48f));
         fill.setColor(fg);
         cut.setColor(bg);
         stroke.setColor(fg);
@@ -431,6 +487,23 @@ final class ConsoleGlyphDrawable extends Drawable {
                 }
                 p.close();
                 canvas.drawPath(p, fill);
+                break;
+            }
+            case KIND_ALPHA: {
+                // Crisp vector "A-Z" monogram for alphabetical sort
+                stroke.setStrokeWidth(2.1f * u);
+                p.reset();
+                p.moveTo(ox + 3.6f * u, oy + 17.5f * u);
+                p.lineTo(ox + 7.2f * u, oy + 6.5f * u);
+                p.lineTo(ox + 10.8f * u, oy + 17.5f * u);
+                canvas.drawPath(p, stroke);
+                canvas.drawLine(ox + 5.0f * u, oy + 13.8f * u, ox + 9.4f * u, oy + 13.8f * u, stroke);
+                p.reset();
+                p.moveTo(ox + 13.2f * u, oy + 7.5f * u);
+                p.lineTo(ox + 20.4f * u, oy + 7.5f * u);
+                p.lineTo(ox + 13.2f * u, oy + 17.2f * u);
+                p.lineTo(ox + 20.4f * u, oy + 17.2f * u);
+                canvas.drawPath(p, stroke);
                 break;
             }
             case KIND_RECENT: {

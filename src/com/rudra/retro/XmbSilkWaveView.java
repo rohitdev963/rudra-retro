@@ -23,17 +23,17 @@ final class XmbSilkWaveView extends View {
     private static final int RIBBON_COUNT = 4;
     private static final int SEGMENTS = 24;
 
-    private static final float[] BASE_Y = {0.42f, 0.54f, 0.67f, 0.79f};
-    private static final float[] BASE_Y_PORTRAIT = {0.26f, 0.42f, 0.60f, 0.78f};
-    private static final float[] AMP_Y = {0.068f, 0.056f, 0.048f, 0.038f};
+    private static final float[] BASE_Y = {0.42f, 0.56f, 0.69f, 0.81f};
+    private static final float[] BASE_Y_PORTRAIT = {0.26f, 0.63f, 0.74f, 0.85f};
+    private static final float[] AMP_Y = {0.056f, 0.048f, 0.042f, 0.036f};
     private static final float[] FREQ_1 = {1.15f, 1.42f, 0.96f, 1.65f};
     private static final float[] FREQ_2 = {2.35f, 2.05f, 1.88f, 2.72f};
     private static final float[] SPEED_1 = {0.34f, -0.26f, 0.21f, -0.31f};
     private static final float[] SPEED_2 = {0.19f, 0.29f, -0.17f, 0.24f};
     private static final float[] PHASE_OFFSET = {0.2f, 1.9f, 3.7f, 5.1f};
     private static final float[] PARALLAX_WEIGHT = {0.28f, 0.52f, 0.76f, 1.0f};
-    private static final int[] FILL_ALPHA = {0x1A, 0x16, 0x1E, 0x26};
-    private static final int[] EDGE_ALPHA = {0x2A, 0x36, 0x42, 0x52};
+    private static final int[] FILL_ALPHA = {0x18, 0x16, 0x1E, 0x26};
+    private static final int[] EDGE_ALPHA = {0x22, 0x2E, 0x3C, 0x4C};
     private static final float[] EDGE_WIDTH_DP = {0.9f, 1.0f, 1.15f, 1.3f};
     private static final float[] FILL_ACCENT_MIX = {0.58f, 0.42f, 0.30f, 0.18f};
     private static final float[] EDGE_ACCENT_MIX = {0.55f, 0.38f, 0.28f, 0.20f};
@@ -85,8 +85,9 @@ final class XmbSilkWaveView extends View {
         setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
 
         for (int i = 0; i < RIBBON_COUNT; i++) {
-            Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+            Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
             fp.setStyle(Paint.Style.FILL);
+            fp.setDither(true);
             ribbonFillPaints[i] = fp;
 
             Paint ep = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -100,8 +101,11 @@ final class XmbSilkWaveView extends View {
             ribbonEdgePaths[i] = new Path();
         }
         glowPaintA.setStyle(Paint.Style.FILL);
+        glowPaintA.setDither(true);
         glowPaintB.setStyle(Paint.Style.FILL);
+        glowPaintB.setDither(true);
         sheenPaint.setStyle(Paint.Style.FILL);
+        sheenPaint.setDither(true);
     }
 
     void setAccentColor(int argb) {
@@ -226,18 +230,18 @@ final class XmbSilkWaveView extends View {
         int accentRgb = Color.rgb(qr, qg, qb);
         int secondaryRgb = blendRgb(accentRgb, 0xFF6B7AA1, 0.55f);
 
-        float radiusA = Math.max(viewW, viewH) * 0.68f;
+        float radiusA = Math.max(viewW, viewH) * 0.72f;
         glowPaintA.setShader(new RadialGradient(
                 0f, 0f, radiusA,
-                new int[]{withAlpha(accentRgb, 0x24), withAlpha(accentRgb, 0x0C), 0x00000000},
-                new float[]{0f, 0.45f, 1f},
+                new int[]{withAlpha(accentRgb, 0x20), withAlpha(accentRgb, 0x0F), withAlpha(accentRgb, 0x05), 0x00000000},
+                new float[]{0f, 0.34f, 0.68f, 1f},
                 Shader.TileMode.CLAMP));
 
-        float radiusB = Math.max(viewW, viewH) * 0.58f;
+        float radiusB = Math.max(viewW, viewH) * 0.62f;
         glowPaintB.setShader(new RadialGradient(
                 0f, 0f, radiusB,
-                new int[]{withAlpha(secondaryRgb, 0x1A), withAlpha(secondaryRgb, 0x07), 0x00000000},
-                new float[]{0f, 0.5f, 1f},
+                new int[]{withAlpha(secondaryRgb, 0x18), withAlpha(secondaryRgb, 0x0A), withAlpha(secondaryRgb, 0x03), 0x00000000},
+                new float[]{0f, 0.36f, 0.70f, 1f},
                 Shader.TileMode.CLAMP));
 
         sheenPaint.setShader(new LinearGradient(

@@ -33,7 +33,9 @@ public final class RetroMainActivity extends Activity {
     private boolean libraryAutoOpened;
     private TextView statusLine;
     private TextView eyebrowView;
+    private TextView topStatusChip;
     private TextView openLibraryBtn;
+    private View logoHalo;
     private XmbSilkWaveView silkBackdrop;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -90,31 +92,79 @@ public final class RetroMainActivity extends Activity {
         root.addView(silk, new FrameLayout.LayoutParams(-1, -1));
 
         boolean isPortrait = getResources().getDisplayMetrics().heightPixels > getResources().getDisplayMetrics().widthPixels;
-        final int basePadH = Math.round((isPortrait ? 24 : 32) * d);
-        final int basePadTop = Math.round(28 * d);
-        final int basePadBottom = Math.round((isPortrait ? 64 : 28) * d);
+        boolean isTv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        final int basePadH = Math.round((isPortrait ? 22 : 34) * d);
+        final int basePadTop = Math.round((isPortrait ? 22 : 18) * d);
+        final int basePadBottom = Math.round((isPortrait ? 24 : 18) * d);
+
+        // Top architectural bar: live status dot chip + quiet version pill
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setPadding(basePadH, basePadTop, basePadH, 0);
+
+        TextView statusChip = new TextView(this);
+        statusChip.setText("●  Ready");
+        statusChip.setTextColor(0xFFD6E0EC);
+        statusChip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        statusChip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        statusChip.setSingleLine(true);
+        statusChip.setPadding(Math.round(12 * d), Math.round(6 * d), Math.round(12 * d), Math.round(6 * d));
+        GradientDrawable scBg = new GradientDrawable();
+        scBg.setCornerRadius(999f * d);
+        scBg.setColor(0xB0141822);
+        scBg.setStroke(Math.max(1, Math.round(d)), 0x2AFFFFFF);
+        statusChip.setBackground(scBg);
+        topStatusChip = statusChip;
+        topBar.addView(statusChip, new LinearLayout.LayoutParams(-2, -2));
+
+        topBar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+
+        String verLabel = "v1.3.4";
+        try {
+            String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) verLabel = "v" + vn;
+        } catch (Exception ignored) {}
+        TextView verPill = new TextView(this);
+        verPill.setText(verLabel);
+        verPill.setTextColor(0xA8C8D4E4);
+        verPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        verPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        verPill.setPadding(Math.round(10 * d), Math.round(5 * d), Math.round(10 * d), Math.round(5 * d));
+        GradientDrawable vpBg = new GradientDrawable();
+        vpBg.setCornerRadius(999f * d);
+        vpBg.setColor(0x90141822);
+        vpBg.setStroke(Math.max(1, Math.round(d)), 0x20FFFFFF);
+        verPill.setBackground(vpBg);
+        topBar.addView(verPill, new LinearLayout.LayoutParams(-2, -2));
+
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
-        center.setPadding(basePadH, basePadTop, basePadH, basePadBottom);
+        center.setPadding(basePadH, 0, basePadH, Math.round((isPortrait ? 18 : 8) * d));
 
-        // Option 3 Rudra brand lockup
+        // Option 3 Rudra brand lockup with subtle harmonizing ambient halo behind cyan R mark
         LinearLayout brand = new LinearLayout(this);
         brand.setOrientation(LinearLayout.HORIZONTAL);
         brand.setGravity(Gravity.CENTER_VERTICAL);
         int markId = getResources().getIdentifier("detox_brand_mark", "drawable", getPackageName());
         if (markId != 0) {
+            FrameLayout markWrap = new FrameLayout(this);
+            View halo = new View(this);
+            halo.setBackground(makeLogoHalo(themeAccent));
+            logoHalo = halo;
+            markWrap.addView(halo, new FrameLayout.LayoutParams(Math.round(78 * d), Math.round(78 * d), Gravity.CENTER));
             ImageView mark = new ImageView(this);
             mark.setImageBitmap(decodeRaw(markId));
             mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Math.round(48 * d), Math.round(48 * d));
-            mp.rightMargin = Math.round(14 * d);
-            brand.addView(mark, mp);
+            markWrap.addView(mark, new FrameLayout.LayoutParams(Math.round(50 * d), Math.round(50 * d), Gravity.CENTER));
+            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(Math.round(64 * d), Math.round(64 * d));
+            mp.rightMargin = Math.round(10 * d);
+            brand.addView(markWrap, mp);
         }
         LinearLayout stack = new LinearLayout(this);
         stack.setOrientation(LinearLayout.VERTICAL);
         TextView eyebrow = new TextView(this);
-        boolean isTv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         eyebrow.setText(isTv ? "●  RETRO TV" : "●  RETRO");
         eyebrow.setTextColor(themeAccent);
         eyebrowView = eyebrow;
@@ -127,7 +177,7 @@ public final class RetroMainActivity extends Activity {
             ImageView wm = new ImageView(this);
             wm.setImageBitmap(decodeRaw(wmId));
             wm.setScaleType(ImageView.ScaleType.FIT_START);
-            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(Math.round(186 * d), Math.round(40 * d));
+            LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(Math.round(192 * d), Math.round(42 * d));
             wp.topMargin = Math.round(2 * d);
             stack.addView(wm, wp);
         } else {
@@ -142,25 +192,25 @@ public final class RetroMainActivity extends Activity {
         center.addView(brand, new LinearLayout.LayoutParams(-2, -2));
 
         statusLine = new TextView(this);
-        statusLine.setTextColor(0xFFB4C8DE);
-        statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        statusLine.setTextColor(0xB8C4D4E6);
+        statusLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         statusLine.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
-        sp.topMargin = Math.round(14 * d);
-        sp.bottomMargin = Math.round(26 * d);
+        sp.topMargin = Math.round(10 * d);
+        sp.bottomMargin = Math.round(28 * d);
         center.addView(statusLine, sp);
 
-        TextView openBtn = makePill("Open Library", true, isPortrait, d, () -> { if (retro != null) retro.open(); });
+        TextView openBtn = makePill("Open Library", true, isPortrait, LandingIcon.ICON_GRID, d, () -> { if (retro != null) retro.open(); });
         openLibraryBtn = openBtn;
-        TextView padBtn = makePill("QR Gamepad", false, isPortrait, d, () -> { if (retro != null) retro.pairPhones(); });
-        TextView settingsBtn = makePill("Settings", false, isPortrait, d, () -> { if (retro != null) retro.settings(); });
-        TextView diagBtn = makePill("Diagnostics", false, isPortrait, d, () -> RetroStationWatchdog.showDiagnosticsDialog(this));
+        TextView padBtn = makePill("QR Gamepad", false, isPortrait, LandingIcon.ICON_PAD, d, () -> { if (retro != null) retro.pairPhones(); });
+        TextView settingsBtn = makePill("Settings", false, isPortrait, LandingIcon.ICON_GEAR, d, () -> { if (retro != null) retro.settings(); });
+        TextView diagBtn = makePill("Diagnostics", false, isPortrait, LandingIcon.ICON_DIAG, d, () -> RetroStationWatchdog.showDiagnosticsDialog(this));
 
         if (isPortrait) {
             LinearLayout gridWrap = new LinearLayout(this);
             gridWrap.setOrientation(LinearLayout.VERTICAL);
             gridWrap.setGravity(Gravity.CENTER_HORIZONTAL);
-            int gap = Math.round(10 * d);
+            int gap = Math.round(12 * d);
 
             LinearLayout row1 = new LinearLayout(this);
             row1.setOrientation(LinearLayout.HORIZONTAL);
@@ -207,17 +257,38 @@ public final class RetroMainActivity extends Activity {
             center.addView(buttonScroller, new LinearLayout.LayoutParams(-1, -2));
         }
 
-        TextView foot = new TextView(this);
-        foot.setText("BYO ROMs · NES · SNES · N64 · NDS · GB/GBA · Genesis\nSaturn · Dreamcast · Arcade · PS1 · PS2 · PSP · GC/Wii");
-        foot.setTextColor(0x9CB4C8DE);
-        foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPortrait ? 11f : 11.5f);
-        foot.setLineSpacing(Math.round(3 * d), 1f);
-        foot.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-2, -2);
-        fp.topMargin = Math.round(22 * d);
-        center.addView(foot, fp);
+        // Bottom pinned console footer
+        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setOrientation(LinearLayout.VERTICAL);
+        bottomBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        bottomBar.setPadding(basePadH, 0, basePadH, basePadBottom);
 
+        View footLine = new View(this);
+        footLine.setBackgroundColor(0x1CFFFFFF);
+        LinearLayout.LayoutParams flLp = new LinearLayout.LayoutParams(-1, Math.max(1, Math.round(d)));
+        flLp.bottomMargin = Math.round(12 * d);
+        bottomBar.addView(footLine, flLp);
+
+        TextView foot = new TextView(this);
+        foot.setText("NES · SNES · N64 · NDS · GB/GBA · Genesis · Dreamcast · PS1 · PS2 · PSP · Arcade");
+        foot.setTextColor(0xB4C4D4E6);
+        foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPortrait ? 10f : 10.5f);
+        foot.setLetterSpacing(0.03f);
+        foot.setGravity(Gravity.CENTER);
+        bottomBar.addView(foot, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView byo = new TextView(this);
+        byo.setText("BYO ROMs · Zero games bundled");
+        byo.setTextColor(0x709FB2C8);
+        byo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+        byo.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams byoLp = new LinearLayout.LayoutParams(-2, -2);
+        byoLp.topMargin = Math.round(4 * d);
+        bottomBar.addView(byo, byoLp);
+
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         root.addView(center, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        root.addView(bottomBar, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 28 && insets != null) {
                 android.view.DisplayCutout cutout = insets.getDisplayCutout();
@@ -225,7 +296,9 @@ public final class RetroMainActivity extends Activity {
                 int t = cutout != null ? cutout.getSafeInsetTop() : 0;
                 int r = cutout != null ? cutout.getSafeInsetRight() : 0;
                 int b = cutout != null ? cutout.getSafeInsetBottom() : 0;
-                center.setPadding(basePadH + l, basePadTop + t, basePadH + r, basePadBottom + b);
+                topBar.setPadding(basePadH + l, basePadTop + t, basePadH + r, 0);
+                center.setPadding(basePadH + l, 0, basePadH + r, Math.round((isPortrait ? 18 : 8) * d));
+                bottomBar.setPadding(basePadH + l, 0, basePadH + r, basePadBottom + b);
             }
             return insets;
         });
@@ -234,23 +307,34 @@ public final class RetroMainActivity extends Activity {
         return root;
     }
 
-    private TextView makePill(String label, boolean primary, boolean compactPad, float d, Runnable onClick) {
+    private GradientDrawable makeLogoHalo(int accent) {
+        GradientDrawable g = new GradientDrawable();
+        g.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+        g.setGradientRadius(Math.round(38 * getResources().getDisplayMetrics().density));
+        g.setColors(new int[]{(accent & 0x00FFFFFF) | 0x38000000, 0x1A22D3EE, 0x00000000});
+        return g;
+    }
+
+    private TextView makePill(String label, boolean primary, boolean compactPad, int iconKind, float d, Runnable onClick) {
         TextView btn = new TextView(this);
         btn.setText(label);
+        btn.setTag(iconKind);
         btn.setFocusable(true);
         btn.setClickable(true);
         btn.setGravity(Gravity.CENTER);
         btn.setSingleLine(true);
         btn.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        btn.setMinHeight(Math.round(44 * d));
-        int padH = Math.round((compactPad ? 14 : 22) * d);
+        btn.setMinHeight(Math.round(48 * d));
+        int padH = Math.round((compactPad ? 14 : 20) * d);
         btn.setPadding(padH, Math.round(12 * d), padH, Math.round(12 * d));
+        btn.setCompoundDrawablePadding(Math.round(7 * d));
+        if (primary) btn.setElevation(Math.round(8 * d));
         applyPillStyle(btn, primary, false, d);
         btn.setOnFocusChangeListener((v, focused) -> {
             applyPillStyle(btn, primary, focused, d);
-            v.animate().scaleX(focused ? 1.05f : 1f).scaleY(focused ? 1.05f : 1f).setDuration(120L).start();
+            v.animate().scaleX(focused ? 1.04f : 1f).scaleY(focused ? 1.04f : 1f).setDuration(120L).start();
         });
         btn.setOnClickListener(v -> onClick.run());
         return btn;
@@ -260,20 +344,93 @@ public final class RetroMainActivity extends Activity {
         int accent = retro != null ? retro.activeThemeAccent() : RetroStationUI.retroAccentColor(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(999f * d);
+        int textColor;
         if (focused) {
             bg.setColor(accent);
             bg.setStroke(Math.max(1, Math.round(2 * d)), 0xFFFFFFFF);
-            btn.setTextColor(0xFF04151C);
+            textColor = 0xFF061018;
         } else if (primary) {
-            bg.setColor((accent & 0x00FFFFFF) | 0x2E000000);
-            bg.setStroke(Math.max(1, Math.round(1.2f * d)), (accent & 0x00FFFFFF) | 0xAA000000);
-            btn.setTextColor(0xFFF2F7FB);
+            bg.setColor(accent);
+            bg.setStroke(Math.max(1, Math.round(1f * d)), 0x55FFFFFF);
+            textColor = 0xFF0A0D12;
         } else {
-            bg.setColor(0x20152236);
-            bg.setStroke(Math.max(1, Math.round(d)), 0x44B4C8DE);
-            btn.setTextColor(0xFFE2ECF7);
+            bg.setColor(0xC2141822);
+            bg.setStroke(Math.max(1, Math.round(d)), 0x30FFFFFF);
+            textColor = 0xFFEBF2FA;
         }
+        btn.setTextColor(textColor);
         btn.setBackground(bg);
+        Object tag = btn.getTag();
+        if (tag instanceof Integer) {
+            LandingIcon ic = new LandingIcon((Integer) tag, primary || focused ? textColor : (accent & 0x00FFFFFF) | 0xD8000000, d);
+            int sz = Math.round(16 * d);
+            ic.setBounds(0, 0, sz, sz);
+            btn.setCompoundDrawables(ic, null, null, null);
+        }
+    }
+
+    private static final class LandingIcon extends android.graphics.drawable.Drawable {
+        static final int ICON_GRID = 1, ICON_PAD = 2, ICON_GEAR = 3, ICON_DIAG = 4;
+        private final int kind, color;
+        private final float d;
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.RectF rf = new android.graphics.RectF();
+        private final android.graphics.Path path = new android.graphics.Path();
+        LandingIcon(int kind, int color, float density) {
+            this.kind = kind; this.color = color; this.d = Math.max(0.5f, density);
+            p.setColor(color); p.setStrokeCap(android.graphics.Paint.Cap.ROUND); p.setStrokeJoin(android.graphics.Paint.Join.ROUND);
+        }
+        @Override public int getIntrinsicWidth() { return Math.round(16 * d); }
+        @Override public int getIntrinsicHeight() { return Math.round(16 * d); }
+        @Override public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect b = getBounds(); if (b.isEmpty()) return;
+            float u = Math.min(b.width(), b.height()) / 24f;
+            float ox = b.exactCenterX() - 12f * u, oy = b.exactCenterY() - 12f * u;
+            p.setColor(color);
+            switch (kind) {
+                case ICON_GRID:
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    for (float y : new float[]{4f, 13.5f}) for (float x : new float[]{4f, 13.5f}) {
+                        rf.set(ox + x * u, oy + y * u, ox + (x + 6.5f) * u, oy + (y + 6.5f) * u);
+                        c.drawRoundRect(rf, 1.8f * u, 1.8f * u, p);
+                    }
+                    break;
+                case ICON_PAD:
+                    p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.1f * u);
+                    rf.set(ox + 3f * u, oy + 7f * u, ox + 21f * u, oy + 17.5f * u);
+                    c.drawRoundRect(rf, 4.8f * u, 4.8f * u, p);
+                    c.drawLine(ox + 6.5f * u, oy + 12.2f * u, ox + 10.5f * u, oy + 12.2f * u, p);
+                    c.drawLine(ox + 8.5f * u, oy + 10.2f * u, ox + 8.5f * u, oy + 14.2f * u, p);
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    c.drawCircle(ox + 16f * u, oy + 11f * u, 1.2f * u, p);
+                    c.drawCircle(ox + 14f * u, oy + 13.4f * u, 1.2f * u, p);
+                    break;
+                case ICON_GEAR:
+                    p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.1f * u);
+                    c.drawLine(ox + 4f * u, oy + 7.5f * u, ox + 20f * u, oy + 7.5f * u, p);
+                    c.drawLine(ox + 4f * u, oy + 12f * u, ox + 20f * u, oy + 12f * u, p);
+                    c.drawLine(ox + 4f * u, oy + 16.5f * u, ox + 20f * u, oy + 16.5f * u, p);
+                    p.setStyle(android.graphics.Paint.Style.FILL);
+                    c.drawCircle(ox + 15f * u, oy + 7.5f * u, 2.3f * u, p);
+                    c.drawCircle(ox + 9f * u, oy + 12f * u, 2.3f * u, p);
+                    c.drawCircle(ox + 13.5f * u, oy + 16.5f * u, 2.3f * u, p);
+                    break;
+                default:
+                    p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.1f * u);
+                    path.reset();
+                    path.moveTo(ox + 3f * u, oy + 13f * u);
+                    path.lineTo(ox + 7.5f * u, oy + 13f * u);
+                    path.lineTo(ox + 10f * u, oy + 6.5f * u);
+                    path.lineTo(ox + 14f * u, oy + 18f * u);
+                    path.lineTo(ox + 16.5f * u, oy + 13f * u);
+                    path.lineTo(ox + 21f * u, oy + 13f * u);
+                    c.drawPath(path, p);
+                    break;
+            }
+        }
+        @Override public void setAlpha(int a) { p.setAlpha(a); invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter cf) { p.setColorFilter(cf); invalidateSelf(); }
+        @Override @SuppressWarnings("deprecation") public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     private Bitmap decodeRaw(int resId) {
@@ -291,13 +448,22 @@ public final class RetroMainActivity extends Activity {
             silkBackdrop.setPaused(!retro.isBackdropEnabled());
         }
         if (eyebrowView != null) eyebrowView.setTextColor(accent);
+        if (logoHalo != null) logoHalo.setBackground(makeLogoHalo(accent));
+        if (topStatusChip != null) {
+            int count = RetroStationUI.cachedGameCount();
+            String dot = "●  ";
+            String label = count > 0 ? dot + count + (count == 1 ? " game ready" : " games ready") : dot + "Ready";
+            android.text.SpannableString chipSp = new android.text.SpannableString(label);
+            chipSp.setSpan(new android.text.style.ForegroundColorSpan(accent), 0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            topStatusChip.setText(chipSp);
+        }
         if (openLibraryBtn != null) applyPillStyle(openLibraryBtn, true, openLibraryBtn.isFocused(), getResources().getDisplayMetrics().density);
         String last = retro.lastPlayedTitle();
         statusLine.setVisibility(View.VISIBLE);
         if (last != null && !last.isEmpty()) {
             statusLine.setText("Last played  ·  " + RetroStationUI.cleanDisplayTitle(last));
         } else {
-            statusLine.setText("No games bundled · Add your ROM folder or upload via QR Gamepad");
+            statusLine.setText("Add your ROM folder or upload via QR Gamepad");
         }
     }
 
@@ -328,6 +494,14 @@ public final class RetroMainActivity extends Activity {
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) applyImmersiveFullscreen();
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyImmersiveFullscreen();
+        setContentView(buildLandingView());
+        updateStatus();
+        if (retro != null) retro.onConfigurationChanged(newConfig);
     }
 
     @Override protected void onResume() {

@@ -11,13 +11,16 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
   <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.3-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.4-38BDF8?style=flat-square&labelColor=0D1426" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
 </p>
 
 > **BYO-ROMs Notice:** Zero ROMs, BIOS files, or copyrighted game assets are bundled. Bring your own legally owned game files via Android Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) or upload directly from your phone over local Wi-Fi.
 
 ## Highlights
+- **Flagship Title Screen & Library Header Redesign (v1.3.4):** Branded **`RUDRA RETRO`** header lockup with live stats, grouped frosted-glass vector icon dock (`Search | Gamepad | Settings | Close`), single action row (`[colored badge All · 172 ▾] [A–Z ▾] [★] [🎲]`), dynamic cover-glow top wash, balanced Title screen with halo logo, solid `Open Library` CTA, vector icons, pinned footer, and dithered anti-banded silk waves.
+- **Branded Console Picker & Locked Orientation Layouts (v1.3.4):** Full-width mobile Bottom-Sheet console selector (`All Consoles` hero + 2-column glossy hardware badges for NES, SNES, GB/GBC/GBA, Genesis, Dreamcast, Arcade, CPS, PS1, PS2, PSP, N64, Favorites) and Sort sheet (`AZ`, Clock, Star). Mobile locks **Portrait → 3-column `Grid`** and **Landscape → horizontal `Shelf`** (TV stays `Shelf`), with live `onConfigurationChanged` switching and no clutter toggle.
+- **Fast Libretro CDN Cover Search & Live Shelf/Grid Refresh (v1.3.4):** Switched primary catalog lookup from rate-limited GitHub API (`403`) to `thumbnails.libretro.com` HTML directory index (`HTTP 200`), added fuzzy keyword/Roman-numeral matching + interactive multi-match `[Box]/[Title]/[Snap]` picker, and fixed async cover painting for both `GridView` and `RetroShelfView`.
 - **Custom & Hack ROM Artwork Support (v1.3.3):** Pause menu **Save Frame as Cover Art**, Box art **Search cover by name** (auto-prefilled stripped title), improved ROM hack/translation tag stripping, and Libretro `Named_Titles` / `Named_Snaps` fallback.
 - **Multi-System Console Shelf:** Clean D-pad TV & fullscreen portrait mobile UI with console glyphs, sorting, search, favorites, live themes, sky mood toggle, diagnostics, and low-RAM motion gating.
 - **Wireless QR Phone Gamepad:** Built-in local WebSocket gamepad & ROM uploader (`port 8766`) — scan the TV QR code with any phone browser, zero extra app required.
@@ -38,12 +41,12 @@
 | JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
 
 ## Install Release APK
-1. Download `Rudra-Retro-1.3.3-release.apk` and `Rudra-Retro-1.3.3-release.apk.sha256` from the [Releases](../../releases) page.
+1. Download `Rudra-Retro-1.3.4-release.apk` and `Rudra-Retro-1.3.4-release.apk.sha256` from the [Releases](../../releases) page.
 2. Verify checksum and install via ADB:
 
 ```bash
-sha256sum -c Rudra-Retro-1.3.3-release.apk.sha256
-adb install -r Rudra-Retro-1.3.3-release.apk
+sha256sum -c Rudra-Retro-1.3.4-release.apk.sha256
+adb install -r Rudra-Retro-1.3.4-release.apk
 ```
 
 Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).

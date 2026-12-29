@@ -32,7 +32,7 @@ final class RetroStationUI {
         @Override public void run(){body.run();}
     }
     private static final long CATALOG_POSITIVE_TTL_MS=30L*60_000L;
-    private static final long CATALOG_NEGATIVE_TTL_MS=5L*60_000L;
+    private static final long CATALOG_NEGATIVE_TTL_MS=60_000L;
     private static final class CatalogEntry{
         final List<String> files;
         final long expiresAtMs;
@@ -41,6 +41,7 @@ final class RetroStationUI {
     private static final Map<String,CatalogEntry> BOXART_CATALOG_CACHE=new ConcurrentHashMap<>();
     private static final Map<String,CatalogEntry> CHEAT_CATALOG_CACHE=new ConcurrentHashMap<>();
     private static volatile List<RetroLibrary.Game> cachedLibraryGames;
+    static int cachedGameCount(){List<RetroLibrary.Game> list=cachedLibraryGames;return list==null?0:list.size();}
     private static volatile long cachedLibraryStamp=-1L;
     private static void invalidateLibraryCache(){cachedLibraryGames=null;cachedLibraryStamp=-1L;}
     private void cacheLibrarySnapshot(List<RetroLibrary.Game> list){
@@ -74,9 +75,17 @@ final class RetroStationUI {
     private final Set<String> missingCovers=new HashSet<>();
     private static volatile boolean autoArtScraping;
     private TextView autoArtPill;
+    private View topAmbientGlow;
+    private Bitmap cachedBrandMark;
+    private int lastTopGlowAccent;
+    private final java.util.Random quickPickRandom=new java.util.Random();
+    private List<RetroLibrary.Game> lastShownGames;
+    private int lastConfigOrientation=-1;
     private AlertDialog dialog,libraryDialog;private PopupWindow optionsPopup,activeDropdown;private View optionsSurface;private float optionsPivotX,optionsPivotY;private boolean optionsRestoreFocus,optionsDismissing;
     private boolean closed,resumed,returnToLibrary,busy;private int generation,sortMode;private String filter="All",focusId="",query="";
     private RetroShelfView gameList;
+    private android.widget.GridView activeGridView;
+    private GameShelfAdapter activeGridAdapter;
     private ImageView selectedCover,ambientBackdrop;
     private TextView selectedCoverBack;
     private final java.util.List<android.graphics.Bitmap> activeSnaps=new java.util.ArrayList<>();
@@ -312,7 +321,7 @@ final class RetroStationUI {
         ui.post(rouletteRunnable);
     }
 
-    void pause(){if(rouletteRunnable!=null){ui.removeCallbacks(rouletteRunnable);rouletteRunnable=null;}rouletteSpinning=false;searchExpanded=false;stopLiveSnapPreview();if(foreground==this)foreground=null;resumed=false;launchPending=false;generation++;cancel.cancel();cancel=new CancellationSignal();dismiss();gameList=null;selectedCover=null;selectedCoverBack=null;coverFlipped=false;ambientBackdrop=null;selectedCoverFrame=null;selectedDetailSurface=null;autoArtPill=null;terrainView=null;if(silkWaveView!=null){silkWaveView.setPaused(true);silkWaveView=null;}themeQuickPill=null;activeSystemButton=null;activePlayButton=null;themedButtons.clear();selectedPlayAction=null;selectedSystemBadge=null;selectedFavBadge=null;selectedGame=null;selectedResumeSlot=-1;lastAppliedAccent=0;lastSyncedTheme=-1;}
+    void pause(){if(rouletteRunnable!=null){ui.removeCallbacks(rouletteRunnable);rouletteRunnable=null;}rouletteSpinning=false;searchExpanded=false;stopLiveSnapPreview();if(foreground==this)foreground=null;resumed=false;launchPending=false;generation++;cancel.cancel();cancel=new CancellationSignal();dismiss();gameList=null;selectedCover=null;selectedCoverBack=null;coverFlipped=false;ambientBackdrop=null;selectedCoverFrame=null;selectedDetailSurface=null;autoArtPill=null;topAmbientGlow=null;lastTopGlowAccent=0;terrainView=null;if(silkWaveView!=null){silkWaveView.setPaused(true);silkWaveView=null;}themeQuickPill=null;activeSystemButton=null;activePlayButton=null;themedButtons.clear();selectedPlayAction=null;selectedSystemBadge=null;selectedFavBadge=null;selectedGame=null;selectedResumeSlot=-1;lastAppliedAccent=0;lastSyncedTheme=-1;}
     static void trimStaticCaches(){BOXART_CATALOG_CACHE.clear();CHEAT_CATALOG_CACHE.clear();invalidateLibraryCache();}
     void trimMemory(){art.evictAll();artAccents.evictAll();missingCovers.clear();RetroStationWatchdog.recordLowRamTrim(host,"Trimmed artwork cache");}
     void close(){closed=true;pause();invalidateLibraryCache();missingCovers.clear();if(ownedPairingServer!=null){final PhoneCompanionServer stopTarget=ownedPairingServer;ownedPairingServer=null;Thread stopper=new Thread(stopTarget::stop,"Detox-RetroPairingStop");stopper.setDaemon(true);stopper.start();}worker.shutdownNow();artworkWorker.shutdownNow();ui.removeCallbacksAndMessages(null);art.evictAll();artAccents.evictAll();}
@@ -809,10 +818,29 @@ final class RetroStationUI {
     }
     private void showGames(List<RetroLibrary.Game> all) { showGames(all,false); }
 
+    void onConfigurationChanged(android.content.res.Configuration newConfig){
+        if(closed||newConfig==null)return;
+        int nextOri=newConfig.orientation;
+        if(nextOri==lastConfigOrientation)return;
+        lastConfigOrientation=nextOri;
+        if(activeDropdown!=null){PopupWindow old=activeDropdown;activeDropdown=null;if(old.isShowing())old.dismiss();}
+        if(dialog!=null&&dialog==libraryDialog&&dialog.isShowing()&&lastShownGames!=null&&!searchExpanded){
+            final List<RetroLibrary.Game> snap=lastShownGames;
+            final int ticket=generation;
+            ui.postDelayed(()->{
+                if(ticket==generation&&!closed&&resumed&&dialog!=null&&dialog==libraryDialog&&dialog.isShowing()){
+                    showGames(snap,false);
+                }
+            },80L);
+        }
+    }
+
     private void showGames(List<RetroLibrary.Game> all,boolean focusTab) {
+        lastShownGames=all;
+        lastConfigOrientation=host.getResources().getConfiguration().orientation;
         updateLastPlayedCache(all);
         final boolean restoreSearchFocus=focusSearchOnShow;focusSearchOnShow=false;
-        cancelPendingSaveChecks();dismissGameOptionsPopup(false);if(rouletteRunnable!=null){ui.removeCallbacks(rouletteRunnable);rouletteRunnable=null;}rouletteSpinning=false;stopLiveSnapPreview();gameList=null;selectedCover=null;selectedCoverBack=null;coverFlipped=false;ambientBackdrop=null;selectedCoverFrame=null;selectedDetailSurface=null;autoArtPill=null;themeQuickPill=null;activeSystemButton=null;activePlayButton=null;themedButtons.clear();selectedPlayAction=null;selectedSystemBadge=null;selectedFavBadge=null;selectedGame=null;selectedResumeSlot=-1;lastAppliedAccent=0;lastSyncedTheme=-1;if(silkWaveView!=null){silkWaveView.setPaused(true);silkWaveView=null;}
+        cancelPendingSaveChecks();dismissGameOptionsPopup(false);if(rouletteRunnable!=null){ui.removeCallbacks(rouletteRunnable);rouletteRunnable=null;}rouletteSpinning=false;stopLiveSnapPreview();gameList=null;selectedCover=null;selectedCoverBack=null;coverFlipped=false;ambientBackdrop=null;selectedCoverFrame=null;selectedDetailSurface=null;autoArtPill=null;topAmbientGlow=null;lastTopGlowAccent=0;themeQuickPill=null;activeSystemButton=null;activePlayButton=null;themedButtons.clear();selectedPlayAction=null;selectedSystemBadge=null;selectedFavBadge=null;selectedGame=null;selectedResumeSlot=-1;lastAppliedAccent=0;lastSyncedTheme=-1;if(silkWaveView!=null){silkWaveView.setPaused(true);silkWaveView=null;}
         List<RetroLibrary.Game> games=new ArrayList<>();
         List<RetroLibrary.Game> collection=new ArrayList<>();
         RetroLibrary.Game latest=null;
@@ -848,7 +876,10 @@ final class RetroStationUI {
         final int availH=Math.max(dp(260),rawScreenH-safeInsets[1]-safeInsets[3]);
         final float uiDensity=host.getResources().getDisplayMetrics().density;
         final boolean compact=rawScreenH/uiDensity<700f;
-        final boolean portraitMobile=touchMobile&&(rawScreenH>rawScreenW);
+        final int cfgOrientation=host.getResources().getConfiguration().orientation;
+        final boolean isPortraitOrient=(cfgOrientation==android.content.res.Configuration.ORIENTATION_PORTRAIT)
+                ||(cfgOrientation==android.content.res.Configuration.ORIENTATION_UNDEFINED&&rawScreenH>rawScreenW);
+        final boolean portraitMobile=touchMobile&&isPortraitOrient;
         final boolean shortPhone=touchMobile&&!portraitMobile&&(availH/uiDensity<380f);
         final int heroHeight=portraitMobile?ViewGroup.LayoutParams.WRAP_CONTENT:dp(touchMobile?(shortPhone?86:98):(compact?106:126));
         final int shelfHeight=dp(touchMobile?(portraitMobile?220:(shortPhone?162:192)):(compact?148:172));
@@ -863,6 +894,12 @@ final class RetroStationUI {
             silk.setPaused(!isBackdropEnabled());
             silkWaveView=silk;
             dialogRoot.addView(silk,new FrameLayout.LayoutParams(-1,-1));
+            View headerGlow=new View(host);
+            headerGlow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            topAmbientGlow=headerGlow;
+            lastTopGlowAccent=0;
+            dialogRoot.addView(headerGlow,new FrameLayout.LayoutParams(-1,dp(portraitMobile?220:155),Gravity.TOP));
+            updateTopAmbientGlow(THEME_ACCENTS[themeIdx]);
         }else{
             android.graphics.drawable.GradientDrawable consoleBg=new android.graphics.drawable.GradientDrawable(
                     android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
@@ -918,31 +955,87 @@ final class RetroStationUI {
 
         final int selectedFilterIdx=activeFilterIdx;
         final int pillMinH=dp(touchMobile?40:(compact?32:34));
-        final int pillPadH=dp(portraitMobile?10:(touchMobile?14:12));
+        final int pillPadH=dp(portraitMobile?11:(touchMobile?13:12));
+        final int activeThemeAccent=THEME_ACCENTS[themeIdx];
         if(touchMobile){
-            TextView brandTitle=arcadeText("Rudra Retro",portraitMobile?15:16,0xFFF5F5F7);
+            // Branded R logo mark + bold RUDRA RETRO lockup + live collection stats
+            LinearLayout brandLockup=new LinearLayout(host);
+            brandLockup.setOrientation(LinearLayout.HORIZONTAL);
+            brandLockup.setGravity(Gravity.CENTER_VERTICAL);
+            int markRes=host.getResources().getIdentifier("detox_brand_mark","drawable",host.getPackageName());
+            if(markRes!=0){
+                if(cachedBrandMark==null||cachedBrandMark.isRecycled()){
+                    BitmapFactory.Options mo=new BitmapFactory.Options();
+                    mo.inScaled=false;
+                    cachedBrandMark=BitmapFactory.decodeResource(host.getResources(),markRes,mo);
+                }
+                if(cachedBrandMark!=null){
+                    ImageView logoIv=new ImageView(host);
+                    logoIv.setImageBitmap(cachedBrandMark);
+                    logoIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                    logoIv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    LinearLayout.LayoutParams lLp=new LinearLayout.LayoutParams(dp(portraitMobile?32:30),dp(portraitMobile?32:30));
+                    lLp.rightMargin=dp(9);
+                    brandLockup.addView(logoIv,lLp);
+                }
+            }
+            LinearLayout brandTextCol=new LinearLayout(host);
+            brandTextCol.setOrientation(LinearLayout.VERTICAL);
+            android.text.SpannableString brandSp=new android.text.SpannableString("RUDRA RETRO");
+            brandSp.setSpan(new android.text.style.ForegroundColorSpan(activeThemeAccent),6,brandSp.length(),android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            TextView brandTitle=arcadeText("",portraitMobile?14:13,0xFFF5F5F7);
+            brandTitle.setText(brandSp);
             brandTitle.setTypeface(CartridgeCover.TITLE_TYPEFACE);
-            brandTitle.setLetterSpacing(-0.02f);
+            brandTitle.setLetterSpacing(0.06f);
             brandTitle.setSingleLine(true);
-            brandTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             brandTitle.setIncludeFontPadding(false);
+            MenuTypography.skip(brandTitle);
+            brandTextCol.addView(brandTitle);
+            int nonZeroConsoles=0;
+            for(Integer cv:platformCounts.values())if(cv!=null&&cv>0)nonZeroConsoles++;
+            String liveSub;
+            if("All".equals(filter)){
+                liveSub=collection.size()+" games · "+nonZeroConsoles+(nonZeroConsoles==1?" console":" consoles");
+            }else if("Favorites".equals(filter)){
+                liveSub="Favorites · "+games.size()+(games.size()==1?" game":" games");
+            }else{
+                liveSub=platformBadge(filter)+" · "+games.size()+(games.size()==1?" game":" games");
+            }
+            TextView subStats=arcadeText(liveSub,10,0xA8B8C6D8);
+            subStats.setFontFeatureSettings("tnum");
+            subStats.setSingleLine(true);
+            subStats.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            subStats.setIncludeFontPadding(false);
+            MenuTypography.skip(subStats);
+            LinearLayout.LayoutParams ssLp=new LinearLayout.LayoutParams(-2,-2);
+            ssLp.topMargin=dp(1);
+            brandTextCol.addView(subStats,ssLp);
+            brandLockup.addView(brandTextCol);
             LinearLayout.LayoutParams btLp=portraitMobile
                     ?new LinearLayout.LayoutParams(0,-2,1f)
                     :new LinearLayout.LayoutParams(-2,-2);
             btLp.rightMargin=dp(portraitMobile?8:14);
-            top.addView(brandTitle,btLp);
+            top.addView(brandLockup,btLp);
         }
         TextView systemDropdown=libraryButton(activeShort+"  ▾",null);
         systemDropdown.setSingleLine(true);systemDropdown.setSelected(true);
         if(touchMobile){
             themedButtons.remove(systemDropdown);
-            systemDropdown.setBackground(mobileTintedPillBackground(THEME_ACCENTS[themeIdx]));
-            systemDropdown.setTextColor(0xFFF5F5F7);
+            MenuTypography.skip(systemDropdown);
+            systemDropdown.setTypeface(CartridgeCover.TITLE_TYPEFACE);
+            systemDropdown.setShadowLayer(0f,0f,0f,Color.TRANSPARENT);
+            systemDropdown.setBackground(mobileTintedPillBackground(activeThemeAccent));
+            systemDropdown.setTextColor(0xFFF8FAFC);
+            ConsoleGlyphDrawable activeBadge=new ConsoleGlyphDrawable("All".equals(filter)?"All Consoles":filter,uiDensity,true);
+            int badgePx=dp(22);
+            activeBadge.setBounds(0,0,badgePx,badgePx);
+            systemDropdown.setCompoundDrawables(activeBadge,null,null,null);
+            systemDropdown.setCompoundDrawablePadding(dp(7));
         }else{
             systemDropdown.setBackground(retroNeonSelectionBackground());
             applyRetroNeonText(systemDropdown);
         }
-        systemDropdown.setMinHeight(pillMinH);systemDropdown.setTextSize(11.5f);systemDropdown.setPadding(pillPadH,dp(4),pillPadH,dp(4));
+        systemDropdown.setMinHeight(pillMinH);systemDropdown.setTextSize(11.5f);systemDropdown.setPadding(touchMobile?dp(8):pillPadH,dp(4),pillPadH,dp(4));
         systemDropdown.setContentDescription("Filter console. Current: "+dropdownLabels.get(selectedFilterIdx));
         systemDropdown.setOnClickListener(v->showRetroDropdown(systemDropdown,dropdownLabels,selectedFilterIdx,pick->{
             filter=filterValues.get(pick);
@@ -953,21 +1046,27 @@ final class RetroStationUI {
         final TextView activeSystem=systemDropdown;
         activeSystemButton=systemDropdown;
         TextView clearFilterChip=null;
-        if(!"All".equals(filter)){
+        if(!"All".equals(filter)&&!touchMobile){
             clearFilterChip=libraryButton("×",v->{filter="All";showGames(all,true);});
-            if(touchMobile){themedButtons.remove(clearFilterChip);clearFilterChip.setBackground(mobileMattePillBackground(false));clearFilterChip.setTextColor(0xFFE4E4E7);}
             clearFilterChip.setSingleLine(true);clearFilterChip.setGravity(Gravity.CENTER);
             clearFilterChip.setMinHeight(pillMinH);clearFilterChip.setMinWidth(pillMinH);
             clearFilterChip.setTextSize(13f);clearFilterChip.setPadding(dp(8),dp(2),dp(8),dp(2));
             clearFilterChip.setContentDescription("Reset console filter to All Consoles");
-            LinearLayout.LayoutParams cfLp=new LinearLayout.LayoutParams(-2,-2);cfLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
+            LinearLayout.LayoutParams cfLp=new LinearLayout.LayoutParams(-2,-2);cfLp.rightMargin=dp(6);
             filterHost.addView(clearFilterChip,cfLp);
         }
 
         String[] sortShort={"A–Z","Recent","★ First"};
         List<String> sortMenu=Arrays.asList("Sort: A–Z (Alphabetical)","Sort: Recently Played","Sort: ★ Favorites First");
         TextView sortAction=libraryButton(sortShort[Math.max(0,Math.min(2,sortMode))]+"  ▾",null);
-        if(touchMobile){themedButtons.remove(sortAction);sortAction.setBackground(mobileMattePillBackground(false));sortAction.setTextColor(0xFFE4E4E7);}
+        if(touchMobile){
+            themedButtons.remove(sortAction);
+            MenuTypography.skip(sortAction);
+            sortAction.setTypeface(CartridgeCover.TITLE_TYPEFACE);
+            sortAction.setShadowLayer(0f,0f,0f,Color.TRANSPARENT);
+            sortAction.setBackground(mobileMattePillBackground(false));
+            sortAction.setTextColor(0xFFE4E4E7);
+        }
         sortAction.setMinHeight(pillMinH);sortAction.setTextSize(11.5f);sortAction.setPadding(pillPadH,dp(4),pillPadH,dp(4));sortAction.setSingleLine(true);
         sortAction.setContentDescription("Change sort order. Current: "+sortShort[Math.max(0,Math.min(2,sortMode))]);
         sortAction.setOnClickListener(v->showRetroDropdown(sortAction,sortMenu,sortMode,pick->{
@@ -976,25 +1075,68 @@ final class RetroStationUI {
         }));
         LinearLayout.LayoutParams sortLp=new LinearLayout.LayoutParams(-2,touchMobile?pillMinH:-2);sortLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
         filterHost.addView(sortAction,sortLp);
-        boolean gridMode=prefs.getBoolean("retroLibraryViewGrid",portraitMobile);
-        TextView viewToggle=libraryButton(gridMode?"Shelf":"Grid",null);
-        if(touchMobile){themedButtons.remove(viewToggle);MenuTypography.skip(viewToggle);viewToggle.setBackground(mobileMattePillBackground(gridMode));viewToggle.setTextColor(gridMode?0xFF0E0E10:0xFFE4E4E7);viewToggle.setShadowLayer(0f,0f,0f,Color.TRANSPARENT);}
-        viewToggle.setMinHeight(pillMinH);viewToggle.setTextSize(11.5f);viewToggle.setPadding(pillPadH,dp(4),pillPadH,dp(4));viewToggle.setSingleLine(true);
-        viewToggle.setContentDescription("Switch between Grid and Shelf game layout");
-        viewToggle.setOnClickListener(v->{
-            prefs.edit().putBoolean("retroLibraryViewGrid",!gridMode).apply();
-            showGames(all,false);
-        });
-        LinearLayout.LayoutParams vtLp=new LinearLayout.LayoutParams(-2,touchMobile?pillMinH:-2);vtLp.rightMargin=dp(portraitMobile?6:(touchMobile?10:6));
-        filterHost.addView(viewToggle,vtLp);
+        final boolean gridMode=touchMobile&&portraitMobile;
         final String gameCountLabel=games.size()==1?"1 game":games.size()+" games";
         if(touchMobile){
+            // 1-tap Favorites toggle pill
+            final boolean favOn="Favorites".equals(filter);
+            ImageView favPill=new ImageView(host);
+            favPill.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_STAR,favOn?0xFFFCD34D:0xFFD4D4DC,favOn,uiDensity));
+            favPill.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            android.graphics.drawable.GradientDrawable favBg=new android.graphics.drawable.GradientDrawable();
+            favBg.setCornerRadius(dp(999));
+            favBg.setColor(favOn?0x33F59E0B:0xBF181B24);
+            favBg.setStroke(Math.max(1,dp(1)),favOn?0xCCFBBF24:0x28FFFFFF);
+            favPill.setBackground(favBg);
+            favPill.setClickable(true);favPill.setFocusable(true);
+            favPill.setContentDescription(favOn?"Show all consoles":"Filter favorites");
+            favPill.setOnClickListener(v->{filter=favOn?"All":"Favorites";showGames(all,false);});
+            LinearLayout.LayoutParams fLp=new LinearLayout.LayoutParams(pillMinH,pillMinH);
+            fLp.rightMargin=dp(portraitMobile?6:8);
+            filterHost.addView(favPill,fLp);
+
+            // 1-tap Random Game quick-pick button
+            ImageView dicePill=new ImageView(host);
+            dicePill.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_DICE,activeThemeAccent,false,uiDensity));
+            dicePill.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            android.graphics.drawable.GradientDrawable diceBg=new android.graphics.drawable.GradientDrawable();
+            diceBg.setCornerRadius(dp(999));
+            diceBg.setColor(0xBF181B24);
+            diceBg.setStroke(Math.max(1,dp(1)),0x28FFFFFF);
+            dicePill.setBackground(diceBg);
+            dicePill.setClickable(true);dicePill.setFocusable(true);
+            dicePill.setContentDescription("Pick a random game");
+            dicePill.setOnClickListener(v->{
+                if(games.isEmpty())return;
+                int pick=quickPickRandom.nextInt(games.size());
+                RetroLibrary.Game picked=games.get(pick);
+                focusId=picked.id;
+                if(gridMode&&activeGridView!=null){
+                    activeGridView.smoothScrollToPosition(pick);
+                }else if(gameList!=null){
+                    gameList.setSelection(pick,true);
+                }
+                Toast.makeText(host,"Picked: "+cleanDisplayTitle(picked.title()),Toast.LENGTH_SHORT).show();
+            });
+            LinearLayout.LayoutParams dLp=new LinearLayout.LayoutParams(pillMinH,pillMinH);
+            dLp.rightMargin=dp(portraitMobile?6:8);
+            filterHost.addView(dicePill,dLp);
+
             if(portraitMobile)topRow2.addView(new View(host),new LinearLayout.LayoutParams(0,1,1));
-            TextView inlineCount=arcadeText(gameCountLabel,11,0xFF7A7A85);
-            inlineCount.setFontFeatureSettings("tnum");
-            inlineCount.setSingleLine(true);
-            inlineCount.setIncludeFontPadding(false);
-            filterHost.addView(inlineCount,new LinearLayout.LayoutParams(-2,-2));
+            TextView artPill=arcadeText("",10,0xFFD0D8E4);
+            artPill.setFontFeatureSettings("tnum");
+            artPill.setSingleLine(true);
+            artPill.setIncludeFontPadding(false);
+            artPill.setPadding(dp(9),dp(5),dp(9),dp(5));
+            android.graphics.drawable.GradientDrawable apBg=new android.graphics.drawable.GradientDrawable();
+            apBg.setCornerRadius(dp(999));apBg.setColor(0xBF181B24);apBg.setStroke(Math.max(1,dp(1)),(activeThemeAccent&0x00FFFFFF)|0x44000000);
+            artPill.setBackground(apBg);
+            artPill.setVisibility(View.GONE);
+            MenuTypography.skip(artPill);
+            LinearLayout.LayoutParams apLp=new LinearLayout.LayoutParams(-2,-2);
+            apLp.rightMargin=portraitMobile?0:dp(8);
+            filterHost.addView(artPill,apLp);
+            autoArtPill=artPill;
         }
 
         if(!portraitMobile)top.addView(new View(host),new LinearLayout.LayoutParams(0,1,1));
@@ -1030,7 +1172,6 @@ final class RetroStationUI {
         searchInput.setPadding(0,0,dp(6),0);searchInput.setMinHeight(searchRowH);
         searchInput.setBackground(null);
         searchWell.addView(searchInput,new LinearLayout.LayoutParams(0,searchRowH,1));
-        final int activeThemeAccent=THEME_ACCENTS[themeIdx];
         TextView searchHintChip=arcadeText("OK",9,activeThemeAccent);
         searchHintChip.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
         searchHintChip.setIncludeFontPadding(false);
@@ -1085,30 +1226,68 @@ final class RetroStationUI {
         });
 
         LinearLayout topActions=new LinearLayout(host);topActions.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout.LayoutParams searchLp=touchMobile&&!searchExpanded
-                ?new LinearLayout.LayoutParams(pillMinH,pillMinH)
-                :new LinearLayout.LayoutParams(-2,-2);
-        searchLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
         if(touchMobile){
-            themedButtons.remove(searchAction);
-            searchAction.setBackground(mobileMattePillBackground(false));
-            searchAction.setTextColor(0xFFE4E4E7);
-            searchAction.setGravity(Gravity.CENTER);
-            searchAction.setIncludeFontPadding(false);
-            searchAction.setMinimumHeight(pillMinH);
-            searchAction.setMinHeight(pillMinH);
-            if(!searchExpanded){
+            // Compact grouped frosted-glass command dock (crisp vector icons, clear hierarchy)
+            android.graphics.drawable.GradientDrawable dockBg=new android.graphics.drawable.GradientDrawable();
+            dockBg.setCornerRadius(dp(999));
+            dockBg.setColor(0xC8141822);
+            dockBg.setStroke(Math.max(1,dp(1)),0x2AFFFFFF);
+            topActions.setBackground(dockBg);
+            topActions.setPadding(dp(3),dp(3),dp(3),dp(3));
+            final int dockBtn=dp(36);
+            if(searchExpanded){
+                themedButtons.remove(searchAction);
                 MenuTypography.skip(searchAction);
-                searchAction.setTypeface(CartridgeCover.TITLE_TYPEFACE);
-                searchAction.setShadowLayer(0f,0f,0f,Color.TRANSPARENT);
-                searchAction.setText("⌕");
-                searchAction.setTextSize(18f);
-                searchAction.setMinimumWidth(pillMinH);
-                searchAction.setMinWidth(pillMinH);
-                searchAction.setPadding(0,0,0,dp(1));
+                searchAction.setText("Done");
+                searchAction.setTextSize(11.5f);
+                searchAction.setTextColor(0xFF0A0D12);
+                android.graphics.drawable.GradientDrawable doneBg=new android.graphics.drawable.GradientDrawable();
+                doneBg.setCornerRadius(dp(999));
+                doneBg.setColor(activeThemeAccent);
+                searchAction.setBackground(doneBg);
+                searchAction.setPadding(dp(12),0,dp(12),0);
+                searchAction.setMinHeight(dockBtn);
+                searchAction.setMinimumHeight(dockBtn);
+                searchAction.setGravity(Gravity.CENTER);
+                topActions.addView(searchAction,new LinearLayout.LayoutParams(-2,dockBtn));
+            }else{
+                searchAction.setVisibility(View.GONE);
+                ImageView searchDock=new ImageView(host);
+                searchDock.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_SEARCH,query.isEmpty()?0xFFE2E8F0:activeThemeAccent,false,uiDensity));
+                searchDock.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                searchDock.setClickable(true);searchDock.setFocusable(true);
+                searchDock.setContentDescription(query.isEmpty()?"Search games":"Search games. Current query: "+query);
+                searchDock.setOnClickListener(v->{searchExpanded=true;focusSearchOnShow=true;showGames(all,true);});
+                topActions.addView(searchDock,new LinearLayout.LayoutParams(dockBtn,dockBtn));
             }
+            topActions.addView(makeDockDivider());
+            ImageView pairDock=new ImageView(host);
+            pairDock.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_PAIR,0xFFD6DEE8,false,uiDensity));
+            pairDock.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            pairDock.setClickable(true);pairDock.setFocusable(true);
+            pairDock.setContentDescription("Connect or manage the phone gamepad");
+            pairDock.setOnClickListener(v->pairPhones());
+            topActions.addView(pairDock,new LinearLayout.LayoutParams(dockBtn,dockBtn));
+            topActions.addView(makeDockDivider());
+            ImageView settingsDock=new ImageView(host);
+            settingsDock.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_SETTINGS,0xFFD6DEE8,false,uiDensity));
+            settingsDock.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            settingsDock.setClickable(true);settingsDock.setFocusable(true);
+            settingsDock.setContentDescription("Open Retro settings");
+            settingsDock.setOnClickListener(v->settings());
+            topActions.addView(settingsDock,new LinearLayout.LayoutParams(dockBtn,dockBtn));
+            topActions.addView(makeDockDivider());
+            ImageView closeDock=new ImageView(host);
+            closeDock.setImageDrawable(new HeaderIconDrawable(HeaderIconDrawable.ICON_CLOSE,0xFFE2E8F0,false,uiDensity));
+            closeDock.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            closeDock.setClickable(true);closeDock.setFocusable(true);
+            closeDock.setContentDescription("Close library");
+            closeDock.setOnClickListener(v->dismiss());
+            topActions.addView(closeDock,new LinearLayout.LayoutParams(dockBtn,dockBtn));
         }
-        topActions.addView(searchAction,searchLp);
+        LinearLayout.LayoutParams searchLp=new LinearLayout.LayoutParams(-2,-2);
+        searchLp.rightMargin=dp(6);
+        if(!touchMobile)topActions.addView(searchAction,searchLp);
         TextView themeAction=libraryButton(quickThemeLabel(),view->cycleQuickTheme());
         themeQuickPill=themeAction;
         themeAction.setSingleLine(true);themeAction.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1124,12 +1303,11 @@ final class RetroStationUI {
         rouletteAction.setOnClickListener(v->runArcadeRoulette(games,selectedPlayAction));
         LinearLayout.LayoutParams rouletteLp=new LinearLayout.LayoutParams(-2,-2);rouletteLp.rightMargin=dp(6);
         if(!touchMobile)topActions.addView(rouletteAction,rouletteLp);
-        TextView controller=libraryButton(touchMobile?"Pair":"Controller",view->pairPhones());
-        if(touchMobile){themedButtons.remove(controller);controller.setBackground(mobileMattePillBackground(false));controller.setTextColor(0xFFE4E4E7);}
+        TextView controller=libraryButton("Controller",view->pairPhones());
         controller.setSingleLine(true);controller.setEllipsize(android.text.TextUtils.TruncateAt.END);
         controller.setTextSize(11.5f);controller.setMinHeight(pillMinH);controller.setPadding(pillPadH,dp(4),pillPadH,dp(4));
         controller.setMaxWidth(dp(130));controller.setContentDescription("Connect or manage the phone gamepad");
-        topActions.addView(controller);
+        if(!touchMobile)topActions.addView(controller);
         final int[] resumeSlot={-1};
         TextView lastAction=null;
         if(lastPlayed!=null&&!touchMobile){
@@ -1140,36 +1318,13 @@ final class RetroStationUI {
             LinearLayout.LayoutParams lastLp=new LinearLayout.LayoutParams(-2,-2);lastLp.leftMargin=dp(6);
             topActions.addView(lastAction,lastLp);
         }
-        if(touchMobile){
-            TextView topSettings=libraryButton("Settings",view->settings());
-            themedButtons.remove(topSettings);
-            topSettings.setBackground(mobileMattePillBackground(false));
-            topSettings.setTextColor(0xFFE4E4E7);
-            topSettings.setSingleLine(true);topSettings.setTextSize(11.5f);
-            topSettings.setMinHeight(pillMinH);topSettings.setPadding(pillPadH,dp(4),pillPadH,dp(4));
-            LinearLayout.LayoutParams tsLp=new LinearLayout.LayoutParams(-2,-2);tsLp.leftMargin=dp(portraitMobile?6:8);
-            topActions.addView(topSettings,tsLp);
-
-            TextView topClose=libraryButton("×",view->dismiss());
-            themedButtons.remove(topClose);
-            topClose.setBackground(mobileMattePillBackground(false));
-            topClose.setTextColor(0xFFE4E4E7);
-            topClose.setSingleLine(true);topClose.setTextSize(16f);
-            topClose.setMinimumHeight(pillMinH);topClose.setMinimumWidth(pillMinH);
-            topClose.setMinHeight(pillMinH);topClose.setMinWidth(pillMinH);
-            topClose.setPadding(0,0,0,dp(1));
-            topClose.setContentDescription("Close library");
-            LinearLayout.LayoutParams tcLp=new LinearLayout.LayoutParams(pillMinH,pillMinH);tcLp.leftMargin=dp(portraitMobile?6:8);
-            topActions.addView(topClose,tcLp);
-        }
         top.addView(topActions);
         if(portraitMobile){
             arcade.addView(top,new LinearLayout.LayoutParams(-1,-2));
-            HorizontalScrollView row2Scroller=new HorizontalScrollView(host);
-            row2Scroller.setHorizontalScrollBarEnabled(false);
-            row2Scroller.setFillViewport(true);
-            row2Scroller.addView(topRow2,new HorizontalScrollView.LayoutParams(-1,-2));
-            arcade.addView(row2Scroller,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout.LayoutParams r2WrapLp=new LinearLayout.LayoutParams(-1,-2);
+            r2WrapLp.topMargin=dp(4);
+            r2WrapLp.bottomMargin=dp(4);
+            arcade.addView(topRow2,r2WrapLp);
         }else if(touchMobile){
             HorizontalScrollView topScroller=new HorizontalScrollView(host);
             topScroller.setHorizontalScrollBarEnabled(false);
@@ -1180,67 +1335,7 @@ final class RetroStationUI {
             arcade.addView(top);
         }
         arcade.addView(searchRow,new LinearLayout.LayoutParams(-1,-2));
-        // OpenEmu / Delta-style Console Rail with real hardware silhouettes (only consoles that have games)
         if(touchMobile&&!all.isEmpty()){
-            LinearLayout railWrap=new LinearLayout(host);
-            railWrap.setOrientation(LinearLayout.HORIZONTAL);
-            railWrap.setGravity(Gravity.CENTER_VERTICAL);
-            HorizontalScrollView railScroll=new HorizontalScrollView(host);
-            railScroll.setHorizontalScrollBarEnabled(false);
-            LinearLayout rail=new LinearLayout(host);
-            rail.setOrientation(LinearLayout.HORIZONTAL);
-            rail.setGravity(Gravity.CENTER_VERTICAL);
-            List<String> railKeys=new ArrayList<>();
-            railKeys.add("All");
-            for(Map.Entry<String,Integer> entry:platformCounts.entrySet()){
-                if(entry.getValue()>0)railKeys.add(entry.getKey());
-            }
-            for(String rKey:railKeys){
-                boolean sel=rKey.equals(filter);
-                LinearLayout chip=new LinearLayout(host);
-                chip.setOrientation(LinearLayout.HORIZONTAL);
-                chip.setGravity(Gravity.CENTER_VERTICAL);
-                chip.setPadding(dp(10),dp(5),dp(11),dp(5));
-                android.graphics.drawable.GradientDrawable cBg=new android.graphics.drawable.GradientDrawable();
-                cBg.setCornerRadius(dp(999));
-                cBg.setColor(sel?0xFFF5F5F7:0xFF191920);
-                cBg.setStroke(Math.max(1,dp(1)),sel?0xFFFFFFFF:0xFF2B2B36);
-                chip.setBackground(cBg);
-                ImageView glyph=new ImageView(host);
-                glyph.setImageDrawable(new ConsoleGlyphDrawable(rKey,sel?0xFF0E0E10:0xFFD4D4DC,uiDensity));
-                LinearLayout.LayoutParams gLp=new LinearLayout.LayoutParams(dp(15),dp(15));
-                gLp.rightMargin=dp(6);
-                chip.addView(glyph,gLp);
-                Integer cntVal=platformCounts.get(rKey);
-                int cnt="All".equals(rKey)?all.size():(cntVal!=null?cntVal:0);
-                TextView lbl=arcadeText("All".equals(rKey)?"All · "+cnt:platformBadge(rKey)+" · "+cnt,11,sel?0xFF0E0E10:0xFFE4E4E7);
-                lbl.setTypeface(CartridgeCover.TITLE_TYPEFACE);
-                lbl.setSingleLine(true);
-                lbl.setIncludeFontPadding(false);
-                MenuTypography.skip(lbl);
-                chip.addView(lbl);
-                chip.setClickable(true);
-                chip.setOnClickListener(v->{filter=rKey;showGames(all,false);});
-                LinearLayout.LayoutParams chLp=new LinearLayout.LayoutParams(-2,-2);
-                chLp.rightMargin=dp(7);
-                rail.addView(chip,chLp);
-            }
-            railScroll.addView(rail,new HorizontalScrollView.LayoutParams(-2,-2));
-            railWrap.addView(railScroll,new LinearLayout.LayoutParams(0,-2,1f));
-            TextView artPill=arcadeText("",10,0xFFA8A8B8);
-            artPill.setPadding(dp(9),dp(4),dp(9),dp(4));
-            android.graphics.drawable.GradientDrawable apBg=new android.graphics.drawable.GradientDrawable();
-            apBg.setCornerRadius(dp(999));apBg.setColor(0xFF191920);apBg.setStroke(Math.max(1,dp(1)),0xFF2B2B36);
-            artPill.setBackground(apBg);
-            artPill.setVisibility(View.GONE);
-            MenuTypography.skip(artPill);
-            LinearLayout.LayoutParams apLp=new LinearLayout.LayoutParams(-2,-2);
-            apLp.leftMargin=dp(8);
-            railWrap.addView(artPill,apLp);
-            autoArtPill=artPill;
-            LinearLayout.LayoutParams rwLp=new LinearLayout.LayoutParams(-1,-2);
-            rwLp.topMargin=dp(6);rwLp.bottomMargin=dp(2);
-            arcade.addView(railWrap,rwLp);
             startSilentCoverScraper(all);
         }
         systemDropdown.setNextFocusLeftId(lastAction!=null?lastAction.getId():controller.getId());
@@ -1507,7 +1602,7 @@ final class RetroStationUI {
             int cardSpacing=dp(touchMobile?14:(compact?10:12));
             RetroShelfView shelf=new RetroShelfView(host,cardW,cardH,cardSpacing,new GameShelfAdapter(games,compact,touchMobile,shortPhone));
             shelf.setId(View.generateViewId());
-            body.setClipChildren(!touchMobile);
+            body.setClipChildren(gridMode||!touchMobile);
             gameList=shelf;
 
             LinearLayout.LayoutParams shelfLp=touchMobile&&(gridMode||!portraitMobile)
@@ -1516,15 +1611,18 @@ final class RetroStationUI {
             shelfLp.topMargin=dp(touchMobile?4:(compact?6:10));
             if(gridMode){
                 android.widget.GridView grid=new android.widget.GridView(host);
-                boolean isPortrait=host.getResources().getDisplayMetrics().heightPixels>host.getResources().getDisplayMetrics().widthPixels;
-                grid.setNumColumns(isPortrait?3:(shortPhone?4:5));
-                grid.setHorizontalSpacing(isPortrait?dp(10):cardSpacing);
+                grid.setNumColumns(isPortraitOrient?3:(shortPhone?4:5));
+                grid.setHorizontalSpacing(isPortraitOrient?dp(10):cardSpacing);
                 grid.setVerticalSpacing(dp(12));
                 grid.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
-                grid.setColumnWidth(dp(isPortrait?92:(shortPhone?104:116)));
+                grid.setColumnWidth(dp(isPortraitOrient?92:(shortPhone?104:116)));
                 grid.setVerticalScrollBarEnabled(false);
+                grid.setClipChildren(true);
+                grid.setClipToPadding(true);
                 grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
                 final GameShelfAdapter gridAdapter=new GameShelfAdapter(games,compact,touchMobile,shortPhone);
+                activeGridView=grid;
+                activeGridAdapter=gridAdapter;
                 grid.setAdapter(gridAdapter);
                 grid.setOnItemClickListener((parent,view,position,id)->{
                     if(position>=0&&position<games.size()){
@@ -1543,6 +1641,8 @@ final class RetroStationUI {
                 shelf.setVisibility(View.GONE);
                 body.addView(grid,shelfLp);
             }else{
+                activeGridView=null;
+                activeGridAdapter=null;
                 body.addView(shelf,shelfLp);
             }
             LinearLayout.LayoutParams detailLp=new LinearLayout.LayoutParams(-1,heroHeight);
@@ -2445,6 +2545,7 @@ final class RetroStationUI {
         if(game==null||selectedGame==null||selectedDetailSurface==null||!game.id.equals(selectedGame.id))return;
         if(isTouchMobile()){
             if(autoTheme()&&silkWaveView!=null)silkWaveView.setAccentColor(accent);
+            updateTopAmbientGlow(accent);
             return;
         }
         if(artworkTonePending!=null){ui.removeCallbacks(artworkTonePending);artworkTonePending=null;}
@@ -2757,6 +2858,16 @@ final class RetroStationUI {
                 }).setNegativeButton("Back",(d,w)->{if(parent!=null)parent.run();}).create(),parent);
     }
 
+    private static final class CoverCandidate {
+        final String folder, file;
+        CoverCandidate(String folder, String file) { this.folder = folder; this.file = file; }
+        String label() {
+            String base = file.toLowerCase(Locale.ROOT).endsWith(".png") ? file.substring(0, file.length() - 4) : file;
+            String tag = "Named_Titles".equals(folder) ? "Title" : "Named_Snaps".equals(folder) ? "Snap" : "Box";
+            return "[" + tag + "]  " + base;
+        }
+    }
+
     private void promptCustomArtworkSearch(RetroLibrary.Game game,Runnable parent){
         EditText input=new EditText(host);
         input.setSingleLine(true);
@@ -2765,20 +2876,125 @@ final class RetroStationUI {
         input.setSelection(seed.length());
         input.setHint("e.g. Super Mario World");
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        input.setPadding(dp(16),dp(12),dp(16),dp(12));
+        input.setPadding(dp(14),dp(12),dp(14),dp(12));
+        FrameLayout box=new FrameLayout(host);
+        FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(-1,-2);
+        lp.setMargins(dp(20),dp(8),dp(20),dp(4));
+        box.addView(input,lp);
+        final AlertDialog[] holder=new AlertDialog[1];
+        Runnable submit=()->{
+            String q=input.getText().toString().trim();
+            if(q.isEmpty()){Toast.makeText(host,"Enter a game title first",Toast.LENGTH_SHORT).show();return;}
+            if(holder[0]!=null&&holder[0].isShowing())holder[0].dismiss();
+            runCustomArtworkSearch(game,q,parent);
+        };
+        input.setOnEditorActionListener((v,actionId,ev)->{
+            if(actionId==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH||actionId==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){
+                submit.run();return true;
+            }
+            return false;
+        });
         AlertDialog d=DetoxDialogStyle.builder(host)
                 .setTitle("Search cover by name")
-                .setMessage("Enter the base game title for "+game.platform+". Checks box art, title screens, and gameplay snapshots from Libretro.")
-                .setView(input)
-                .setPositiveButton("Search",(dlg,w)->{
-                    String q=input.getText().toString().trim();
-                    if(q.isEmpty()){Toast.makeText(host,"Enter a game title first",Toast.LENGTH_SHORT).show();if(parent!=null)parent.run();return;}
-                    CancellationSignal request=cancel;
-                    job(()->downloadOnlineCover(game,q,request,false,BOXART_CATALOG_CACHE),this::showAfterCoverChange);
-                })
+                .setMessage("Enter a keyword or game title for "+game.platform+". Searches Libretro box art, title screens, and snapshots.")
+                .setView(box)
+                .setPositiveButton("Search",(dlg,w)->submit.run())
                 .setNegativeButton("Cancel",(dlg,w)->{if(parent!=null)parent.run();})
                 .create();
+        holder[0]=d;
         showDialog(d,parent);
+    }
+
+    private void runCustomArtworkSearch(RetroLibrary.Game game,String query,Runnable parent){
+        if(busy){Toast.makeText(host,"Library operation in progress",Toast.LENGTH_SHORT).show();return;}
+        String system=RetroArtworkPolicy.onlineSystem(game.platform);
+        String repository=RetroArtworkPolicy.onlineRepository(game.platform);
+        if(system==null||repository==null){
+            message("Unavailable","Online artwork is not available for "+game.platform+".",parent);
+            return;
+        }
+        busy=true;
+        dismiss();
+        final CancellationSignal request=cancel;
+        Toast.makeText(host,"Searching Libretro covers for \""+query+"\"…",Toast.LENGTH_SHORT).show();
+        worker.execute(()->{
+            List<CoverCandidate> matches=new ArrayList<>();
+            String error=null;
+            try{
+                List<String> boxCatalog=fetchOnlineBoxartCatalog(system,repository,"Named_Boxarts",BOXART_CATALOG_CACHE,request);
+                if(boxCatalog!=null){
+                    for(String f:RetroArtworkPolicy.searchCatalogMatches(boxCatalog,query,20))
+                        matches.add(new CoverCandidate("Named_Boxarts",f));
+                }
+                if(matches.size()<6){
+                    for(String folder:new String[]{"Named_Titles","Named_Snaps"}){
+                        if(request.isCanceled())break;
+                        List<String> alt=fetchOnlineBoxartCatalog(system,repository,folder,BOXART_CATALOG_CACHE,request);
+                        if(alt!=null){
+                            for(String f:RetroArtworkPolicy.searchCatalogMatches(alt,query,Math.max(4,12-matches.size())))
+                                matches.add(new CoverCandidate(folder,f));
+                        }
+                        if(matches.size()>=20)break;
+                    }
+                }
+            }catch(Exception e){
+                if(!(e instanceof OperationCanceledException))error=safe(e);
+            }
+            final String err=error;
+            ui.post(()->{
+                busy=false;
+                if(closed||!resumed||request!=cancel)return;
+                if(matches.isEmpty()){
+                    if(err!=null){
+                        message("Search failed","Could not reach Libretro's thumbnail server: "+err,()->promptCustomArtworkSearch(game,parent));
+                    }else{
+                        message("No covers found","No "+game.platform+" cover matched \""+query+"\". Try a shorter keyword (e.g. \"Mario\") or Pause → 'Save Frame as Cover Art'.",()->promptCustomArtworkSearch(game,parent));
+                    }
+                    return;
+                }
+                if(matches.size()==1){
+                    CoverCandidate pick=matches.get(0);
+                    job(()->downloadSpecificCover(game,system,repository,pick.folder,pick.file,request,false),this::showAfterCoverChange);
+                    return;
+                }
+                String[] labels=new String[matches.size()];
+                for(int i=0;i<matches.size();i++)labels[i]=matches.get(i).label();
+                showDialog(DetoxDialogStyle.builder(host)
+                        .setTitle("Covers for \""+query+"\" ("+matches.size()+")")
+                        .setItems(labels,(d,idx)->{
+                            if(idx>=0&&idx<matches.size()){
+                                CoverCandidate pick=matches.get(idx);
+                                job(()->downloadSpecificCover(game,system,repository,pick.folder,pick.file,request,false),this::showAfterCoverChange);
+                            }
+                        })
+                        .setNegativeButton("Search again",(d,w)->promptCustomArtworkSearch(game,parent))
+                        .create(),parent);
+            });
+        });
+    }
+
+    private String downloadSpecificCover(RetroLibrary.Game game,String system,String repository,String folder,String file,CancellationSignal signal,boolean preserveStorage)throws Exception{
+        String encodedSystem=android.net.Uri.encode(system);
+        String cdn="https://thumbnails.libretro.com/"+encodedSystem+"/"+folder+"/";
+        boolean[] reachable={false};
+        IOException lastError=null;
+        try{
+            Bitmap bitmap=fetchOnlineCover(cdn,file,reachable,signal);
+            if(bitmap!=null){
+                saveOnlineCover(game,bitmap,signal,preserveStorage);
+                return "Named_Titles".equals(folder)?"Title screen saved as cover art":"Named_Snaps".equals(folder)?"Gameplay snapshot saved as cover art":COVER_DOWNLOAD_SUCCESS;
+            }
+        }catch(IOException network){if(signal!=null)signal.throwIfCanceled();lastError=network;}
+        String github="https://raw.githubusercontent.com/libretro-thumbnails/"+repository+"/master/"+folder+"/";
+        try{
+            Bitmap bitmap=fetchOnlineCover(github,file,reachable,signal);
+            if(bitmap!=null){
+                saveOnlineCover(game,bitmap,signal,preserveStorage);
+                return "Named_Titles".equals(folder)?"Title screen saved as cover art":"Named_Snaps".equals(folder)?"Gameplay snapshot saved as cover art":COVER_DOWNLOAD_SUCCESS;
+            }
+        }catch(IOException network){if(signal!=null)signal.throwIfCanceled();lastError=network;}
+        if(lastError!=null&&!reachable[0])throw new IOException("Could not download that cover image. Check your internet connection.",lastError);
+        return "That cover file was unavailable on the server. Try another match.";
     }
 
     private void confirmOnlineArtwork(RetroLibrary.Game game){confirmOnlineArtwork(game,()->gameMore(game));}
@@ -2803,7 +3019,7 @@ final class RetroStationUI {
         for(String name:names){
             String f=name+".png";
             if(!candidates.contains(f))candidates.add(f);
-            if(candidates.size()>=6)break;
+            if(candidates.size()>=12)break;
         }
         boolean[] githubReachable={false},cdnReachable={false};IOException cdnFailure=null,githubFailure=null;
         String encodedSystem=android.net.Uri.encode(system);
@@ -2813,7 +3029,7 @@ final class RetroStationUI {
             try{Bitmap bitmap=fetchOnlineCover(cdn,file,cdnReachable,signal);if(bitmap!=null)return saveOnlineCover(game,bitmap,signal,preserveStorage);}
             catch(IOException network){if(signal!=null)signal.throwIfCanceled();cdnFailure=network;break;}
         }
-        List<String> catalog=fetchOnlineBoxartCatalog(repository,catalogCache!=null?catalogCache:BOXART_CATALOG_CACHE,signal);
+        List<String> catalog=fetchOnlineBoxartCatalog(system,repository,"Named_Boxarts",catalogCache!=null?catalogCache:BOXART_CATALOG_CACHE,signal);
         if(catalog!=null){
             String matched=RetroArtworkPolicy.bestCatalogMatch(catalog,lookupName,lookupTitle,game.platform);
             if(matched!=null&&!candidates.contains(matched)){
@@ -2977,36 +3193,86 @@ final class RetroStationUI {
         return found;
     }
 
-    private List<String> fetchOnlineBoxartCatalog(String repository,Map<String,CatalogEntry> catalogCache,CancellationSignal signal){
+    private static final java.util.regex.Pattern CDN_HREF_PNG_PATTERN =
+            java.util.regex.Pattern.compile("<a\\s+href=\"([^\"]+\\.png)\"", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    private static String unescapeBasicHtml(String raw){
+        if(raw==null||raw.indexOf('&')<0)return raw;
+        return raw.replace("&amp;","&").replace("&quot;","\"").replace("&#39;","'").replace("&lt;","<").replace("&gt;",">");
+    }
+
+    /** Primary catalog source: Libretro nginx directory index (no GitHub API 403 rate limits). */
+    private static List<String> fetchCdnDirectoryCatalog(String system,String folder,CancellationSignal signal){
+        HttpURLConnection connection=null;
+        final long maxHtmlBytes=6L*1024L*1024L;
+        try{
+            String url="https://thumbnails.libretro.com/"+android.net.Uri.encode(system)+"/"+folder+"/";
+            connection=openHttpsVerified(url,4000,12000,"RudraLauncher-RetroArtwork/1.3","text/html,*/*;q=0.5",signal,"Detox-DirCancel");
+            int code=connection.getResponseCode();
+            if(signal!=null)signal.throwIfCanceled();
+            if(code!=HttpURLConnection.HTTP_OK)return null;
+            List<String> files=new ArrayList<>();
+            try(java.io.BufferedReader br=new java.io.BufferedReader(
+                    new InputStreamReader(new BoundedInputStream(connection.getInputStream(),maxHtmlBytes),StandardCharsets.UTF_8))){
+                String line;
+                while((line=br.readLine())!=null){
+                    if(signal!=null)signal.throwIfCanceled();
+                    java.util.regex.Matcher m=CDN_HREF_PNG_PATTERN.matcher(line);
+                    while(m.find()){
+                        String href=unescapeBasicHtml(m.group(1));
+                        if(href==null||href.startsWith("../")||href.contains("/"))continue;
+                        String decoded=android.net.Uri.decode(href);
+                        if(decoded!=null&&decoded.toLowerCase(Locale.ROOT).endsWith(".png"))files.add(decoded);
+                    }
+                }
+            }
+            return files.isEmpty()?null:files;
+        }catch(OperationCanceledException cancelled){
+            throw cancelled;
+        }catch(Exception ignored){
+            return null;
+        }finally{
+            if(signal!=null)signal.setOnCancelListener(null);
+            if(connection!=null)connection.disconnect();
+        }
+    }
+
+    private List<String> fetchOnlineBoxartCatalog(String system,String repository,String folder,Map<String,CatalogEntry> catalogCache,CancellationSignal signal){
         long now=System.currentTimeMillis();
+        String cacheKey=system+"|"+folder;
         if(catalogCache!=null){
-            CatalogEntry cached=catalogCache.get(repository);
+            CatalogEntry cached=catalogCache.get(cacheKey);
             if(cached!=null){
                 if(now<cached.expiresAtMs)return cached.files.isEmpty()?null:cached.files;
-                catalogCache.remove(repository);
+                catalogCache.remove(cacheKey);
             }
         }
+        List<String> cdnFiles=fetchCdnDirectoryCatalog(system,folder,signal);
+        if(cdnFiles!=null&&!cdnFiles.isEmpty()){
+            if(catalogCache!=null)catalogCache.put(cacheKey,new CatalogEntry(cdnFiles,now+CATALOG_POSITIVE_TTL_MS));
+            return cdnFiles;
+        }
         final long maxCatalogBytes=12L*1024L*1024L;
-        final String ua="RudraLauncher-RetroArtwork/1.2";
+        final String ua="RudraLauncher-RetroArtwork/1.3";
         try{
-            String boxartsSha=fetchGitHubJson("https://api.github.com/repos/libretro-thumbnails/"+repository+"/git/trees/master",
-                    signal,maxCatalogBytes,ua,r->readTreeDirSha(r,"Named_Boxarts"));
-            boolean directSubtree=boxartsSha!=null&&!boxartsSha.isEmpty();
+            String folderSha=fetchGitHubJson("https://api.github.com/repos/libretro-thumbnails/"+repository+"/git/trees/master",
+                    signal,maxCatalogBytes,ua,r->readTreeDirSha(r,folder));
+            boolean directSubtree=folderSha!=null&&!folderSha.isEmpty();
             String treeUrl=directSubtree
-                    ?"https://api.github.com/repos/libretro-thumbnails/"+repository+"/git/trees/"+boxartsSha
+                    ?"https://api.github.com/repos/libretro-thumbnails/"+repository+"/git/trees/"+folderSha
                     :"https://api.github.com/repos/libretro-thumbnails/"+repository+"/git/trees/master?recursive=1";
             List<String> files=fetchGitHubJson(treeUrl,signal,maxCatalogBytes,ua,
-                    r->readTreeFiles(r,directSubtree,"Named_Boxarts/",".png"));
+                    r->readTreeFiles(r,directSubtree,folder+"/",".png"));
             if(files==null||files.isEmpty()){
-                if(catalogCache!=null)catalogCache.put(repository,new CatalogEntry(Collections.emptyList(),now+CATALOG_NEGATIVE_TTL_MS));
+                if(catalogCache!=null)catalogCache.put(cacheKey,new CatalogEntry(Collections.emptyList(),now+CATALOG_NEGATIVE_TTL_MS));
                 return null;
             }
-            if(catalogCache!=null)catalogCache.put(repository,new CatalogEntry(files,now+CATALOG_POSITIVE_TTL_MS));
+            if(catalogCache!=null)catalogCache.put(cacheKey,new CatalogEntry(files,now+CATALOG_POSITIVE_TTL_MS));
             return files;
         }catch(OperationCanceledException cancelled){
             throw cancelled;
         }catch(Exception ignored){
-            if(catalogCache!=null)catalogCache.put(repository,new CatalogEntry(Collections.emptyList(),now+CATALOG_NEGATIVE_TTL_MS));
+            if(catalogCache!=null)catalogCache.put(cacheKey,new CatalogEntry(Collections.emptyList(),now+CATALOG_NEGATIVE_TTL_MS));
             return null;
         }
     }
@@ -3959,6 +4225,11 @@ final class RetroStationUI {
                     if(child instanceof LinearLayout&&((LinearLayout)child).getChildCount()>0)
                         setCoverIfCurrent(shelfCover(child),game.id,result);
                 }
+                if(activeGridView!=null)for(int i=0;i<activeGridView.getChildCount();i++){
+                    View child=activeGridView.getChildAt(i);
+                    if(child instanceof LinearLayout&&((LinearLayout)child).getChildCount()>0)
+                        setCoverIfCurrent(shelfCover(child),game.id,result);
+                }
             });
         });
         try{artworkWorker.execute(coverTask);}catch(RejectedExecutionException saturated){
@@ -4013,53 +4284,65 @@ final class RetroStationUI {
     private void showRetroDropdown(View anchor,List<String> labels,int selectedIdx,DropdownPick onSelect){
         int t=retroTheme();
         int accent=THEME_ACCENTS[t];
+        final float ddDensity=host.getResources().getDisplayMetrics().density;
+        final boolean touchMobile=isTouchMobile();
+        final boolean isSortMenu=!labels.isEmpty()&&labels.get(0)!=null&&labels.get(0).startsWith("Sort:");
+        final boolean daylight=isDaylightBackdrop();
+        if(touchMobile){
+            showMobileFilterSheet(anchor,labels,selectedIdx,isSortMenu,accent,daylight,ddDensity,onSelect);
+            return;
+        }
         android.widget.PopupWindow popup=new android.widget.PopupWindow(host);
         LinearLayout panel=new LinearLayout(host);panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(6),dp(6),dp(6),dp(6));
+        panel.setPadding(dp(8),dp(8),dp(8),dp(8));
         android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFF101622,0xFF0B0F17});
-        bg.setCornerRadius(dp(12));
-        bg.setStroke(Math.max(1,dp(1)),0x2EFFFFFF);
+                daylight?new int[]{0xFF1A2D44,0xFF111E30}:new int[]{0xFF131926,0xFF0B0F17});
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(Math.max(1,dp(1)),0x34FFFFFF);
         panel.setBackground(bg);
+
+        TextView head=arcadeText(isSortMenu?"SORT ORDER":"SELECT CONSOLE",10,(accent&0x00FFFFFF)|0xD9000000);
+        head.setLetterSpacing(0.10f);
+        head.setPadding(dp(10),dp(4),dp(10),dp(6));
+        panel.addView(head,new LinearLayout.LayoutParams(-1,-2));
 
         android.widget.ScrollView scroller=new android.widget.ScrollView(host);
         scroller.setVerticalScrollBarEnabled(false);
         LinearLayout list=new LinearLayout(host);list.setOrientation(LinearLayout.VERTICAL);
         List<LinearLayout> rows=new ArrayList<>(labels.size());
-        final float ddDensity=host.getResources().getDisplayMetrics().density;
-        final boolean touchMobile=isTouchMobile();
         final int[] safeInsets=safeDisplayInsets();
-        final int rowMinH=dp(touchMobile?44:34);
+        final int rowMinH=dp(42);
         for(int i=0;i<labels.size();i++){
             final int idx=i;
             boolean picked=i==selectedIdx;
             String full=labels.get(i)==null?"":labels.get(i).trim();
             int dot=full.lastIndexOf(" · ");
             String title=dot>0?full.substring(0,dot).trim():full;
+            if(isSortMenu&&title.startsWith("Sort:"))title=title.substring(5).trim();
             String count=dot>0?full.substring(dot+3).trim():"";
 
-            int iconColor=picked?0xFFFFFFFF:0xFFB0C0D4;
-            ConsoleGlyphDrawable glyph=new ConsoleGlyphDrawable(title,iconColor,ddDensity);
+            ConsoleGlyphDrawable glyph=new ConsoleGlyphDrawable(full,ddDensity,true);
 
             LinearLayout row=new LinearLayout(host);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(dp(10),dp(5),dp(10),dp(5));
+            row.setPadding(dp(10),dp(6),dp(10),dp(6));
             row.setMinimumHeight(rowMinH);
             row.setFocusable(true);
             row.setSelected(picked);
 
             android.graphics.drawable.GradientDrawable focusedBg=new android.graphics.drawable.GradientDrawable();
-            focusedBg.setColor(0x28FFFFFF);
-            focusedBg.setCornerRadius(dp(8));
-            focusedBg.setStroke(Math.max(1,dp(1)),0x66FFFFFF);
+            focusedBg.setColor(0x2AFFFFFF);
+            focusedBg.setCornerRadius(dp(10));
+            focusedBg.setStroke(Math.max(1,dp(1)),0x88FFFFFF);
             android.graphics.drawable.GradientDrawable pickedBg=new android.graphics.drawable.GradientDrawable();
-            pickedBg.setColor((accent&0x00FFFFFF)|0x22000000);
-            pickedBg.setCornerRadius(dp(8));
+            pickedBg.setColor((accent&0x00FFFFFF)|0x26000000);
+            pickedBg.setCornerRadius(dp(10));
+            pickedBg.setStroke(Math.max(1,dp(1)),(accent&0x00FFFFFF)|0x66000000);
             android.graphics.drawable.GradientDrawable idleBg=new android.graphics.drawable.GradientDrawable();
             idleBg.setColor(Color.TRANSPARENT);
-            idleBg.setCornerRadius(dp(8));
+            idleBg.setCornerRadius(dp(10));
             android.graphics.drawable.StateListDrawable rowStates=new android.graphics.drawable.StateListDrawable();
             rowStates.addState(new int[]{android.R.attr.state_focused},focusedBg);
             rowStates.addState(new int[]{android.R.attr.state_selected},pickedBg);
@@ -4069,7 +4352,7 @@ final class RetroStationUI {
             ImageView icon=new ImageView(host);
             icon.setImageDrawable(glyph);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(22),dp(22));
+            LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(28),dp(28));
             iconLp.rightMargin=dp(10);
             row.addView(icon,iconLp);
 
@@ -4082,7 +4365,7 @@ final class RetroStationUI {
             row.addView(titleTv,titleLp);
 
             if(!count.isEmpty()){
-                TextView countTv=arcadeText(count,11,picked?0xE6FFFFFF:0x88C8D6E5);
+                TextView countTv=arcadeText(count,11,picked?0xF0FFFFFF:0x99C8D6E5);
                 countTv.setFontFeatureSettings("tnum");
                 countTv.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
                 countTv.setIncludeFontPadding(false);
@@ -4111,31 +4394,30 @@ final class RetroStationUI {
                 }
                 return false;
             });
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(230),-2);
-            if(i>0)lp.topMargin=dp(2);
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(264),-2);
+            if(i>0)lp.topMargin=dp(3);
             list.addView(row,lp);rows.add(row);
             boolean addDivider=(i==0&&title.toLowerCase(java.util.Locale.ROOT).startsWith("all"))
                     ||(i+1<labels.size()&&labels.get(i+1)!=null&&labels.get(i+1).contains("Favorites"));
             if(addDivider){
                 View sep=new View(host);
                 sep.setBackgroundColor(0x1EFFFFFF);
-                LinearLayout.LayoutParams sepLp=new LinearLayout.LayoutParams(dp(210),Math.max(1,dp(1)));
+                LinearLayout.LayoutParams sepLp=new LinearLayout.LayoutParams(dp(240),Math.max(1,dp(1)));
                 sepLp.gravity=Gravity.CENTER_HORIZONTAL;
                 sepLp.topMargin=dp(4);sepLp.bottomMargin=dp(2);
                 list.addView(sep,sepLp);
             }
         }
         scroller.addView(list);
-        // Mathematically clamp dropdown strictly inside the Retro Station dialog window bounds (never overflows!)
         int[] aPos=new int[2],rPos=new int[2];
         anchor.getLocationOnScreen(aPos);
         View frameRoot=(dialog!=null&&dialog.getWindow()!=null)?dialog.getWindow().getDecorView():anchor.getRootView();
         frameRoot.getLocationOnScreen(rPos);
         int frameBottom=frameRoot.getHeight()>0?(rPos[1]+frameRoot.getHeight()):(host.getResources().getDisplayMetrics().heightPixels-safeInsets[3]);
-        int roomBelow=frameBottom-(aPos[1]+anchor.getHeight()+dp(5))-dp(touchMobile?16:28);
-        int maxH=Math.max(dp(touchMobile?88:72),Math.min(dp(248),roomBelow));
-        int estH=labels.size()*dp(touchMobile?46:36)+dp(22);
-        panel.addView(scroller,new LinearLayout.LayoutParams(dp(230),estH>maxH?maxH:-2));
+        int roomBelow=frameBottom-(aPos[1]+anchor.getHeight()+dp(5))-dp(28);
+        int maxH=Math.max(dp(84),Math.min(dp(300),roomBelow));
+        int estH=labels.size()*dp(45)+dp(22);
+        panel.addView(scroller,new LinearLayout.LayoutParams(dp(264),estH>maxH?maxH:-2));
         if(activeDropdown!=null){PopupWindow old=activeDropdown;activeDropdown=null;if(old.isShowing())old.dismiss();}
         activeDropdown=popup;
         popup.setOnDismissListener(()->{if(activeDropdown==popup)activeDropdown=null;});
@@ -4156,6 +4438,237 @@ final class RetroStationUI {
                     .start();
         }
         if(selectedIdx>=0&&selectedIdx<rows.size())rows.get(selectedIdx).post(()->rows.get(selectedIdx).requestFocus());
+    }
+
+    /** Modern bottom-sheet picker for touch phones: 2-column full-color console grid or sleek sort list. */
+    private void showMobileFilterSheet(View anchor,List<String> labels,int selectedIdx,boolean isSortMenu,int accent,boolean daylight,float ddDensity,DropdownPick onSelect){
+        android.widget.PopupWindow popup=new android.widget.PopupWindow(host);
+        popup.setWidth(ViewGroup.LayoutParams.MATCH_PARENT);
+        popup.setHeight(ViewGroup.LayoutParams.MATCH_PARENT);
+        popup.setFocusable(true);
+        popup.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        popup.setOutsideTouchable(true);
+        popup.setClippingEnabled(false);
+
+        FrameLayout overlay=new FrameLayout(host);
+        View scrim=new View(host);
+        scrim.setBackgroundColor(0xA604060A);
+        scrim.setOnClickListener(v->popup.dismiss());
+        overlay.addView(scrim,new FrameLayout.LayoutParams(-1,-1));
+
+        LinearLayout sheet=new LinearLayout(host);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        int[] safeInsets=safeDisplayInsets();
+        sheet.setPadding(dp(16),dp(10),dp(16),Math.max(dp(18),safeInsets[3]+dp(14)));
+        android.graphics.drawable.GradientDrawable sheetBg=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                daylight?new int[]{0xFA192E47,0xFA0E1B2B}:new int[]{0xFA161922,0xFA0C0E14});
+        float topR=dp(24);
+        sheetBg.setCornerRadii(new float[]{topR,topR,topR,topR,0,0,0,0});
+        sheetBg.setStroke(Math.max(1,dp(1)),0x30FFFFFF);
+        sheet.setBackground(sheetBg);
+        sheet.setElevation(dp(24));
+        sheet.setClickable(true);
+
+        // Drag handle pill
+        View handle=new View(host);
+        android.graphics.drawable.GradientDrawable handleBg=new android.graphics.drawable.GradientDrawable();
+        handleBg.setColor(0x46FFFFFF);
+        handleBg.setCornerRadius(dp(99));
+        handle.setBackground(handleBg);
+        LinearLayout.LayoutParams handleLp=new LinearLayout.LayoutParams(dp(40),dp(4));
+        handleLp.gravity=Gravity.CENTER_HORIZONTAL;
+        handleLp.bottomMargin=dp(12);
+        sheet.addView(handle,handleLp);
+
+        // Sheet header
+        LinearLayout header=new LinearLayout(host);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleCol=new LinearLayout(host);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        TextView heading=arcadeText(isSortMenu?"Sort Games":"Select Console",18,0xFFF8FAFC);
+        heading.setTypeface(CartridgeCover.TITLE_TYPEFACE);
+        heading.setIncludeFontPadding(false);
+        titleCol.addView(heading);
+        TextView sub=arcadeText(isSortMenu?"Choose your library ordering":labels.size()+" views available · tap to filter",11,0x99CBD5E1);
+        sub.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams subLp=new LinearLayout.LayoutParams(-2,-2);
+        subLp.topMargin=dp(2);
+        titleCol.addView(sub,subLp);
+        header.addView(titleCol,new LinearLayout.LayoutParams(0,-2,1f));
+
+        TextView closeBtn=arcadeText("✕",13,0xFFE2E8F0);
+        closeBtn.setGravity(Gravity.CENTER);
+        closeBtn.setIncludeFontPadding(false);
+        android.graphics.drawable.GradientDrawable closeBg=new android.graphics.drawable.GradientDrawable();
+        closeBg.setColor(0x1EFFFFFF);
+        closeBg.setCornerRadius(dp(99));
+        closeBg.setStroke(Math.max(1,dp(1)),0x26FFFFFF);
+        closeBtn.setBackground(closeBg);
+        closeBtn.setOnClickListener(v->popup.dismiss());
+        header.addView(closeBtn,new LinearLayout.LayoutParams(dp(34),dp(34)));
+        LinearLayout.LayoutParams headLp=new LinearLayout.LayoutParams(-1,-2);
+        headLp.bottomMargin=dp(14);
+        sheet.addView(header,headLp);
+
+        android.widget.ScrollView scroller=new android.widget.ScrollView(host);
+        scroller.setVerticalScrollBarEnabled(false);
+        LinearLayout content=new LinearLayout(host);
+        content.setOrientation(LinearLayout.VERTICAL);
+
+        if(isSortMenu){
+            for(int i=0;i<labels.size();i++){
+                final int idx=i;
+                boolean picked=i==selectedIdx;
+                String raw=labels.get(i)==null?"":labels.get(i).trim();
+                String clean=raw.startsWith("Sort:")?raw.substring(5).trim():raw;
+                View card=buildMobileFilterCard(raw,clean,"",picked,accent,daylight,ddDensity,true,()->{
+                    popup.dismiss();onSelect.onPick(idx);
+                });
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
+                if(i>0)lp.topMargin=dp(8);
+                content.addView(card,lp);
+            }
+        }else{
+            // Full-width hero row for "All Consoles" when present, then clean 2-column grid
+            int start=0;
+            if(!labels.isEmpty()&&labels.get(0)!=null&&labels.get(0).toLowerCase(Locale.ROOT).startsWith("all")){
+                String full=labels.get(0).trim();
+                int dot=full.lastIndexOf(" · ");
+                String t0=dot>0?full.substring(0,dot).trim():full;
+                String c0=dot>0?full.substring(dot+3).trim():"";
+                String meta0=c0.isEmpty()?"":c0+" games total";
+                View allCard=buildMobileFilterCard(full,t0,meta0,selectedIdx==0,accent,daylight,ddDensity,true,()->{
+                    popup.dismiss();onSelect.onPick(0);
+                });
+                LinearLayout.LayoutParams allLp=new LinearLayout.LayoutParams(-1,-2);
+                allLp.bottomMargin=dp(10);
+                content.addView(allCard,allLp);
+                start=1;
+            }
+            for(int i=start;i<labels.size();i+=2){
+                LinearLayout row=new LinearLayout(host);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                for(int col=0;col<2;col++){
+                    int idx=i+col;
+                    LinearLayout.LayoutParams cellLp=new LinearLayout.LayoutParams(0,-2,1f);
+                    if(col==1)cellLp.leftMargin=dp(8);
+                    if(idx<labels.size()){
+                        final int pickIdx=idx;
+                        String full=labels.get(idx)==null?"":labels.get(idx).trim();
+                        int dot=full.lastIndexOf(" · ");
+                        String title=dot>0?full.substring(0,dot).trim():full;
+                        String count=dot>0?full.substring(dot+3).trim():"";
+                        String meta=count.isEmpty()?"":"1".equals(count)?"1 game":count+" games";
+                        View card=buildMobileFilterCard(full,title,meta,idx==selectedIdx,accent,daylight,ddDensity,false,()->{
+                            popup.dismiss();onSelect.onPick(pickIdx);
+                        });
+                        row.addView(card,cellLp);
+                    }else{
+                        row.addView(new View(host),cellLp);
+                    }
+                }
+                LinearLayout.LayoutParams rowLp=new LinearLayout.LayoutParams(-1,-2);
+                if(i>start)rowLp.topMargin=dp(8);
+                content.addView(row,rowLp);
+            }
+        }
+        scroller.addView(content);
+        int screenH=host.getResources().getDisplayMetrics().heightPixels;
+        int maxSheetListH=Math.round(screenH*0.58f);
+        int gridRows=(Math.max(0,labels.size()-1)+1)/2;
+        int estListH=dp(70)+gridRows*dp(68)+dp(16);
+        sheet.addView(scroller,new LinearLayout.LayoutParams(-1,isSortMenu?-2:(estListH>maxSheetListH?maxSheetListH:-2)));
+
+        FrameLayout.LayoutParams sheetLp=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
+        overlay.addView(sheet,sheetLp);
+        overlay.setFocusableInTouchMode(true);
+        overlay.setOnKeyListener((v,key,ev)->{
+            if((key==KeyEvent.KEYCODE_BACK||key==KeyEvent.KEYCODE_BUTTON_B)&&ev.getAction()==KeyEvent.ACTION_UP){
+                popup.dismiss();return true;
+            }
+            return false;
+        });
+
+        if(activeDropdown!=null){PopupWindow old=activeDropdown;activeDropdown=null;if(old.isShowing())old.dismiss();}
+        activeDropdown=popup;
+        popup.setOnDismissListener(()->{if(activeDropdown==popup)activeDropdown=null;});
+        popup.setContentView(overlay);
+        View hostRoot=(dialog!=null&&dialog.getWindow()!=null)?dialog.getWindow().getDecorView():anchor.getRootView();
+        popup.showAtLocation(hostRoot,Gravity.NO_GRAVITY,0,0);
+
+        if(uiMotionAllowed()){
+            scrim.setAlpha(0f);
+            scrim.animate().alpha(1f).setDuration(180L).start();
+            sheet.setTranslationY(dp(260));
+            sheet.setAlpha(0.75f);
+            sheet.animate().translationY(0f).alpha(1f)
+                    .setDuration(230L)
+                    .setInterpolator(new android.view.animation.PathInterpolator(0.22f,1f,0.36f,1f))
+                    .start();
+        }
+    }
+
+    private View buildMobileFilterCard(String iconKey,String title,String subtitle,boolean picked,int accent,boolean daylight,float ddDensity,boolean wide,Runnable onTap){
+        LinearLayout card=new LinearLayout(host);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setMinimumHeight(dp(wide?56:60));
+        card.setPadding(dp(11),dp(9),dp(11),dp(9));
+
+        android.graphics.drawable.GradientDrawable bg=new android.graphics.drawable.GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        if(picked){
+            bg.setColor((accent&0x00FFFFFF)|0x24000000);
+            bg.setStroke(Math.max(2,dp(1)),(accent&0x00FFFFFF)|0xCC000000);
+        }else{
+            bg.setColor(daylight?0x38203854:0xFF1A1E28);
+            bg.setStroke(Math.max(1,dp(1)),daylight?0x2EFFFFFF:0x1EFFFFFF);
+        }
+        card.setBackground(bg);
+
+        ImageView icon=new ImageView(host);
+        icon.setImageDrawable(new ConsoleGlyphDrawable(iconKey,ddDensity,true));
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(36),dp(36));
+        iconLp.rightMargin=dp(11);
+        card.addView(icon,iconLp);
+
+        LinearLayout textCol=new LinearLayout(host);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv=arcadeText(title,wide?14:13,picked?0xFFFFFFFF:0xFFE8EDF4);
+        titleTv.setTypeface(CartridgeCover.TITLE_TYPEFACE);
+        titleTv.setSingleLine(true);
+        titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        titleTv.setIncludeFontPadding(false);
+        textCol.addView(titleTv);
+        if(subtitle!=null&&!subtitle.isEmpty()){
+            TextView subTv=arcadeText(subtitle,11,picked?(accent&0x00FFFFFF)|0xEE000000:0x999FB0C4);
+            subTv.setFontFeatureSettings("tnum");
+            subTv.setSingleLine(true);
+            subTv.setIncludeFontPadding(false);
+            LinearLayout.LayoutParams subLp=new LinearLayout.LayoutParams(-2,-2);
+            subLp.topMargin=dp(2);
+            textCol.addView(subTv,subLp);
+        }
+        card.addView(textCol,new LinearLayout.LayoutParams(0,-2,1f));
+
+        if(picked){
+            TextView check=arcadeText("✓",12,0xFF0A0D12);
+            check.setGravity(Gravity.CENTER);
+            check.setIncludeFontPadding(false);
+            android.graphics.drawable.GradientDrawable checkBg=new android.graphics.drawable.GradientDrawable();
+            checkBg.setColor(accent);
+            checkBg.setCornerRadius(dp(99));
+            check.setBackground(checkBg);
+            LinearLayout.LayoutParams cLp=new LinearLayout.LayoutParams(dp(22),dp(22));
+            cLp.leftMargin=dp(6);
+            card.addView(check,cLp);
+        }
+
+        card.setOnClickListener(v->onTap.run());
+        return card;
     }
 
     private void updateAmbientBackdrop(Bitmap bitmap){
@@ -4191,6 +4704,34 @@ final class RetroStationUI {
         ui.postDelayed(apply,120L);
     }
 
+    private void refreshCoverEverywhere(RetroLibrary.Game g){
+        if(g==null||closed)return;
+        missingCovers.remove(g.id);
+        art.remove(g.id);
+        if(selectedCover!=null&&selectedGame!=null&&g.id.equals(selectedGame.id)){
+            bindCover(selectedCover,selectedGame);
+        }
+        if(gameList!=null){
+            for(int i=0;i<gameList.getChildCount();i++){
+                View child=gameList.getChildAt(i);
+                if(child!=null&&g.id.equals(child.getTag())){
+                    bindCover(shelfCover(child),g);
+                }
+            }
+        }
+        if(activeGridView!=null){
+            for(int i=0;i<activeGridView.getChildCount();i++){
+                View child=activeGridView.getChildAt(i);
+                if(child!=null&&g.id.equals(child.getTag())){
+                    bindCover(shelfCover(child),g);
+                }
+            }
+        }
+        if(activeGridAdapter!=null){
+            activeGridAdapter.notifyDataSetChanged();
+        }
+    }
+
     /** Quietly scrapes missing box art in the background (capped at 20 per open) without blocking UI. */
     private void startSilentCoverScraper(List<RetroLibrary.Game> all){
         if(autoArtScraping||closed||all==null||all.isEmpty())return;
@@ -4220,15 +4761,10 @@ final class RetroStationUI {
                     if(closed||!resumed||sig.isCanceled())break;
                     try{
                         String out=downloadOnlineCover(g,sig,true,BOXART_CATALOG_CACHE);
-                        if(out!=null&&out.toLowerCase(Locale.ROOT).contains("downloaded")){
+                        String low=out==null?"":out.toLowerCase(Locale.ROOT);
+                        if(low.contains("downloaded")||low.contains("saved as cover art")){
                             found++;
-                            ui.post(()->{
-                                missingCovers.remove(g.id);
-                                art.remove(g.id);
-                                if(selectedCover!=null&&selectedGame!=null&&g.id.equals(selectedGame.id)){
-                                    bindCover(selectedCover,selectedGame);
-                                }
-                            });
+                            ui.post(()->refreshCoverEverywhere(g));
                         }
                     }catch(Exception ignored){}
                     done++;
@@ -4251,6 +4787,111 @@ final class RetroStationUI {
         },"Rudra-AutoArt");
         scraper.setDaemon(true);
         scraper.start();
+    }
+
+    private View makeDockDivider(){
+        View div=new View(host);
+        div.setBackgroundColor(0x1FFFFFFF);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(Math.max(1,dp(1)),dp(18));
+        lp.leftMargin=dp(1);lp.rightMargin=dp(1);
+        div.setLayoutParams(lp);
+        return div;
+    }
+
+    private void updateTopAmbientGlow(int accent){
+        if(topAmbientGlow==null||accent==lastTopGlowAccent)return;
+        lastTopGlowAccent=accent;
+        int rgb=accent&0x00FFFFFF;
+        android.graphics.drawable.GradientDrawable wash=new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{rgb|0x44000000,rgb|0x18000000,0x00000000});
+        topAmbientGlow.setBackground(wash);
+    }
+
+    private static final class HeaderIconDrawable extends android.graphics.drawable.Drawable {
+        static final int ICON_SEARCH=1,ICON_PAIR=2,ICON_SETTINGS=3,ICON_CLOSE=4,ICON_DICE=5,ICON_STAR=6;
+        private final int kind,color;
+        private final boolean filled;
+        private final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path=new Path();
+        private final RectF rf=new RectF();
+        private final float d;
+        HeaderIconDrawable(int kind,int color,boolean filled,float density){
+            this.kind=kind;this.color=color;this.filled=filled;this.d=Math.max(0.5f,density);
+            p.setColor(color);
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+        }
+        @Override public int getIntrinsicWidth(){return Math.round(20*d);}
+        @Override public int getIntrinsicHeight(){return Math.round(20*d);}
+        @Override public void draw(Canvas canvas){
+            Rect b=getBounds();if(b.isEmpty())return;
+            float u=Math.min(b.width(),b.height())/24f;
+            float ox=b.exactCenterX()-12f*u,oy=b.exactCenterY()-12f*u;
+            p.setColor(color);
+            switch(kind){
+                case ICON_SEARCH:
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.0f*u);
+                    canvas.drawCircle(ox+10.5f*u,oy+10.5f*u,5.6f*u,p);
+                    canvas.drawLine(ox+14.8f*u,oy+14.8f*u,ox+19.2f*u,oy+19.2f*u,p);
+                    break;
+                case ICON_PAIR:
+                    // Crisp gamepad / phone pairing emblem
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.85f*u);
+                    rf.set(ox+4.0f*u,oy+7.2f*u,ox+20.0f*u,oy+17.2f*u);
+                    canvas.drawRoundRect(rf,4.6f*u,4.6f*u,p);
+                    p.setStrokeWidth(1.7f*u);
+                    canvas.drawLine(ox+7.0f*u,oy+12.2f*u,ox+10.6f*u,oy+12.2f*u,p);
+                    canvas.drawLine(ox+8.8f*u,oy+10.4f*u,ox+8.8f*u,oy+14.0f*u,p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(ox+15.6f*u,oy+11.2f*u,1.1f*u,p);
+                    canvas.drawCircle(ox+13.8f*u,oy+13.2f*u,1.1f*u,p);
+                    break;
+                case ICON_SETTINGS:
+                    // Crisp 3-track slider icon
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.85f*u);
+                    canvas.drawLine(ox+4.5f*u,oy+7.5f*u,ox+19.5f*u,oy+7.5f*u,p);
+                    canvas.drawLine(ox+4.5f*u,oy+12.0f*u,ox+19.5f*u,oy+12.0f*u,p);
+                    canvas.drawLine(ox+4.5f*u,oy+16.5f*u,ox+19.5f*u,oy+16.5f*u,p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(ox+14.5f*u,oy+7.5f*u,2.1f*u,p);
+                    canvas.drawCircle(ox+8.8f*u,oy+12.0f*u,2.1f*u,p);
+                    canvas.drawCircle(ox+13.2f*u,oy+16.5f*u,2.1f*u,p);
+                    break;
+                case ICON_CLOSE:
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.0f*u);
+                    canvas.drawLine(ox+7.0f*u,oy+7.0f*u,ox+17.0f*u,oy+17.0f*u,p);
+                    canvas.drawLine(ox+17.0f*u,oy+7.0f*u,ox+7.0f*u,oy+17.0f*u,p);
+                    break;
+                case ICON_DICE:
+                    p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.8f*u);
+                    rf.set(ox+4.5f*u,oy+4.5f*u,ox+19.5f*u,oy+19.5f*u);
+                    canvas.drawRoundRect(rf,3.5f*u,3.5f*u,p);
+                    p.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(ox+8.6f*u,oy+8.6f*u,1.25f*u,p);
+                    canvas.drawCircle(ox+15.4f*u,oy+8.6f*u,1.25f*u,p);
+                    canvas.drawCircle(ox+12.0f*u,oy+12.0f*u,1.25f*u,p);
+                    canvas.drawCircle(ox+8.6f*u,oy+15.4f*u,1.25f*u,p);
+                    canvas.drawCircle(ox+15.4f*u,oy+15.4f*u,1.25f*u,p);
+                    break;
+                case ICON_STAR:
+                    path.reset();
+                    for(int i=0;i<10;i++){
+                        double ang=Math.toRadians(-90+i*36);
+                        float rad=(i%2==0?8.2f:3.7f)*u;
+                        float px=ox+12f*u+(float)Math.cos(ang)*rad;
+                        float py=oy+12.2f*u+(float)Math.sin(ang)*rad;
+                        if(i==0)path.moveTo(px,py);else path.lineTo(px,py);
+                    }
+                    path.close();
+                    if(filled){p.setStyle(Paint.Style.FILL);}else{p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.75f*u);}
+                    canvas.drawPath(path,p);
+                    break;
+            }
+        }
+        @Override public void setAlpha(int a){p.setAlpha(a);invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter cf){p.setColorFilter(cf);invalidateSelf();}
+        @Override @SuppressWarnings("deprecation") public int getOpacity(){return PixelFormat.TRANSLUCENT;}
     }
 
     static String cleanDisplayTitle(String raw){

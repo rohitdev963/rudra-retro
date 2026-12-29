@@ -114,6 +114,117 @@ final class RetroArtworkPolicy {
         return s.isEmpty() ? stem(gameFilename) : s;
     }
 
+    private static final java.util.regex.Pattern ALPHA_DIGIT_SPLIT = java.util.regex.Pattern.compile("([a-z])([0-9])|([0-9])([a-z])");
+    private static final java.util.regex.Pattern PAREN_ANY = java.util.regex.Pattern.compile("\\([^)]*\\)|\\[[^\\]]*\\]");
+
+    /**
+     * Flexible keyword search across a Libretro catalog list (for user-typed "Search cover by name").
+     * Handles partial words, extra subtitle words, missing spaces ("island3"), and Roman numerals ("3" <-> "III").
+     */
+    static List<String> searchCatalogMatches(List<String> pngPaths, String query, int maxResults) {
+        List<String> out = new ArrayList<>();
+        if (pngPaths == null || pngPaths.isEmpty() || query == null) return out;
+        String qNorm = searchKey(query);
+        if (qNorm.isEmpty()) return out;
+        String qCompact = qNorm.replace(" ", "");
+        String[] qTokens = qNorm.split(" ");
+        List<int[]> scored = new ArrayList<>(); // {index, score}
+        for (int i = 0; i < pngPaths.size(); i++) {
+            String path = pngPaths.get(i);
+            if (path == null || !path.toLowerCase(Locale.ROOT).endsWith(".png")) continue;
+            String base = path.substring(0, path.length() - 4);
+            String titleOnly = PAREN_ANY.matcher(base).replaceAll(" ");
+            String tNorm = searchKey(titleOnly);
+            if (tNorm.isEmpty()) continue;
+            String tCompact = tNorm.replace(" ", "");
+            int score = 0;
+            if (tNorm.equals(qNorm)) {
+                score = 1000;
+            } else if (tCompact.equals(qCompact)) {
+                score = 950;
+            } else if (tNorm.startsWith(qNorm)) {
+                score = 820 - Math.min(80, Math.max(0, tNorm.length() - qNorm.length()));
+            } else if (tCompact.startsWith(qCompact)) {
+                score = 780 - Math.min(80, Math.max(0, tCompact.length() - qCompact.length()));
+            } else {
+                String[] tTokens = tNorm.split(" ");
+                int hits = 0;
+                for (String qt : qTokens) {
+                    boolean matched = false;
+                    for (String tt : tTokens) {
+                        if (tt.equals(qt) || (qt.length() >= 3 && tt.startsWith(qt))) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched) hits++;
+                }
+                if (hits == qTokens.length) {
+                    score = 680 - Math.min(100, Math.max(0, tNorm.length() - qNorm.length()));
+                } else if (qCompact.length() >= 3 && (tNorm.contains(qNorm) || tCompact.contains(qCompact))) {
+                    score = 520 - Math.min(80, Math.max(0, tCompact.length() - qCompact.length()));
+                } else if (hits >= 2 || (qTokens.length > 0 && hits * 5 >= qTokens.length * 3 && hits > 0)) {
+                    score = 300 + (hits * 200) / qTokens.length - Math.min(60, Math.max(0, tTokens.length - hits) * 8);
+                } else {
+                    continue;
+                }
+            }
+            String lower = base.toLowerCase(Locale.ROOT);
+            if (lower.contains("(usa)")) score += 45;
+            else if (lower.contains("(world)")) score += 40;
+            else if (lower.contains("(usa, europe)")) score += 38;
+            else if (lower.contains("(europe")) score += 30;
+            else if (lower.contains("(japan")) score += 12;
+            if (lower.contains("(beta") || lower.contains("(proto") || lower.contains("(demo") || lower.contains("(sample")) score -= 35;
+            scored.add(new int[]{i, score});
+        }
+        java.util.Collections.sort(scored, (a, b) -> {
+            int cmp = Integer.compare(b[1], a[1]);
+            if (cmp != 0) return cmp;
+            return pngPaths.get(a[0]).compareToIgnoreCase(pngPaths.get(b[0]));
+        });
+        LinkedHashSet<String> dedup = new LinkedHashSet<>();
+        for (int[] pair : scored) {
+            dedup.add(pngPaths.get(pair[0]));
+            if (dedup.size() >= Math.max(1, maxResults)) break;
+        }
+        out.addAll(dedup);
+        return out;
+    }
+
+    private static String searchKey(String value) {
+        if (value == null) return "";
+        String norm = DIACRITICS_PATTERN.matcher(Normalizer.normalize(value.trim(), Normalizer.Form.NFD))
+                .replaceAll("").toLowerCase(Locale.ROOT);
+        norm = norm.replace('&', ' ');
+        norm = ALPHA_DIGIT_SPLIT.matcher(norm).replaceAll("$1$3 $2$4");
+        norm = NON_ALNUM_PATTERN.matcher(norm).replaceAll(" ").trim();
+        if (norm.isEmpty()) return "";
+        String[] parts = norm.split("\\s+");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            if ("the".equals(p) || "a".equals(p) || "an".equals(p)) continue;
+            String mapped = normalizeRomanToken(p);
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(mapped);
+        }
+        return sb.length() > 0 ? sb.toString() : norm;
+    }
+
+    private static String normalizeRomanToken(String token) {
+        switch (token) {
+            case "ii": return "2";
+            case "iii": return "3";
+            case "iv": return "4";
+            case "vi": return "6";
+            case "vii": return "7";
+            case "viii": return "8";
+            case "ix": return "9";
+            default: return token;
+        }
+    }
+
     /** Try both common catalog title orders while preserving a trailing region qualifier. */
     private static String articleAlias(String value){
         if(value==null||value.trim().isEmpty())return null;
