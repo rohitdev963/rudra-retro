@@ -95,10 +95,24 @@ final class RetroArtworkPolicy {
     private static final java.util.regex.Pattern NON_ALNUM_PATTERN = java.util.regex.Pattern.compile("[^\\p{L}\\p{N}]+");
     private static final java.util.regex.Pattern DISC_TRACK_PATTERN = java.util.regex.Pattern.compile("(?i)\\s*(?:\\(|\\[)?\\s*(?:disc|disk|track|cd)\\s*[-#]?\\s*0*\\d+\\s*(?:\\)|\\])?\\s*$");
     private static final java.util.regex.Pattern ONLINE_SANITIZE_PATTERN = java.util.regex.Pattern.compile("[&*/:<>?\\\\|\\\"]");
-    private static final java.util.regex.Pattern RELEASE_TAG_PATTERN = java.util.regex.Pattern.compile("(?:p|t|o|f|h|a|b)\\d+|pr|proto|prototype|beta|demo|sample|unl|unlicensed|hack|baddump|gooddump|verified|trainer|rev[a-z0-9]*");
+    private static final java.util.regex.Pattern RELEASE_TAG_PATTERN = java.util.regex.Pattern.compile("(?:p|t|o|f|h|a|b|v)\\d+[a-z0-9]*|pr|proto|prototype|beta|demo|sample|unl|unlicensed|aftermarket|homebrew|hack|patched|translated|translation|eng|english|baddump|gooddump|verified|trainer|fixed|alt|plus|rev[a-z0-9]*|t[+-]?[a-z0-9]+|en(?:[a-z]{2})+");
     private static final java.util.regex.Pattern HARDWARE_QUAL_PATTERN = java.util.regex.Pattern.compile("jp[x]?\\d+|(?:multi|mapper)\\d+");
     private static final java.util.regex.Pattern REGION_SPLIT_PATTERN = java.util.regex.Pattern.compile("[,/&+]");
+    private static final java.util.regex.Pattern VERSION_OR_HACK_PATTERN = java.util.regex.Pattern.compile("(?i)^(?:v\\s*\\d+(?:\\.\\d+)*[a-z]?|ver\\.?\\s*\\d+(?:\\.\\d+)*|rev\\s*[a-z0-9.]+|hack(?:\\s+.*)?|t[+-][a-z]+.*|translat(?:ed|ion)(?:\\s+.*)?|eng(?:lish)?(?:\\s+patch|\\s+translat(?:ed|ion)|\\s+v?\\d+.*)?|unl|unlicensed|aftermarket|homebrew|beta\\s*\\d*|proto(?:type)?\\s*\\d*|demo\\s*\\d*|sample|fixed|patched|remix|mod(?:\\s+.*)?|rom\\s*hack(?:\\s+.*)?)$");
+    private static final String[] ONLINE_FALLBACK_FOLDERS = {"Named_Boxarts", "Named_Titles", "Named_Snaps"};
     private static final String[] ARTWORK_PREFIXES = {"box-art","box_art","boxart","cover","box","front","poster","artwork","thumbnail","thumb","art"};
+
+    static String[] onlineFolders() {
+        return ONLINE_FALLBACK_FOLDERS;
+    }
+
+    /** Best base title to prefill the custom cover search box for hacks/translations. */
+    static String suggestedSearchTitle(String gameFilename) {
+        String s = withoutReleaseTags(stem(gameFilename));
+        s = withoutDiscTrack(s);
+        s = withoutQualifier(s).trim();
+        return s.isEmpty() ? stem(gameFilename) : s;
+    }
 
     /** Try both common catalog title orders while preserving a trailing region qualifier. */
     private static String articleAlias(String value){
@@ -131,7 +145,8 @@ final class RetroArtworkPolicy {
         String result=value.trim();
         while(result.length()>2&&result.endsWith("]")){
             int start=result.lastIndexOf('[');if(start<0)break;
-            if(!isReleaseTag(key(result.substring(start+1,result.length()-1))))break;
+            String rawInner=result.substring(start+1,result.length()-1);
+            if(!isReleaseOrHackTag(rawInner))break;
             result=result.substring(0,start).trim();
         }
         return result.trim();
@@ -247,7 +262,7 @@ final class RetroArtworkPolicy {
             if(start<0)break;
             String rawInner=result.substring(start+1,end-1);
             String suffix=key(rawInner);
-            if(!isRegionList(rawInner)&&!isReleaseTag(suffix)&&!isHardwareQualifier(suffix))break;
+            if(!isRegionList(rawInner)&&!isLanguageList(rawInner)&&!isReleaseOrHackTag(rawInner)&&!isHardwareQualifier(suffix))break;
             result=result.substring(0,start).trim();
             end=result.length();
         }
@@ -300,6 +315,34 @@ final class RetroArtworkPolicy {
 
     private static boolean isReleaseTag(String suffix){
         return suffix.isEmpty()||RELEASE_TAG_PATTERN.matcher(suffix).matches();
+    }
+
+    private static boolean isReleaseOrHackTag(String rawInner){
+        if(rawInner==null)return true;
+        String trimmed=rawInner.trim();
+        if(trimmed.isEmpty()||"!".equals(trimmed))return true;
+        if(VERSION_OR_HACK_PATTERN.matcher(trimmed).matches())return true;
+        return isReleaseTag(key(trimmed));
+    }
+
+    private static boolean isLanguageList(String rawInner){
+        if(rawInner==null)return false;
+        String[] parts=REGION_SPLIT_PATTERN.split(rawInner);
+        if(parts.length==0)return false;
+        boolean any=false;
+        for(String part:parts){
+            String k=key(part);
+            if(k.isEmpty())continue;
+            switch(k){
+                case "en":case "ja":case "fr":case "de":case "es":case "it":
+                case "ko":case "pt":case "ru":case "zh":case "nl":case "sv":
+                case "no":case "da":case "fi":case "pl":case "cs":case "hu":
+                case "el":case "tr":case "ar":case "eng":case "jpn":
+                    any=true;break;
+                default:return false;
+            }
+        }
+        return any;
     }
 
     private static boolean isHardwareQualifier(String suffix){

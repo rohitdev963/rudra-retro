@@ -150,6 +150,13 @@ final class RetroStationUI {
     void resume(){
         resumed=true;
         foreground=this;
+        try{
+            File dirtyCover=new File(host.getFilesDir(),"retro_cover_dirty");
+            if(dirtyCover.exists()){
+                dirtyCover.delete();
+                invalidateCovers();
+            }
+        }catch(Exception ignored){}
         handleCoverResult();
         handleCheatImportResult();
         if(returnToLibrary&&enabled()){returnToLibrary=false;show();}
@@ -2743,10 +2750,35 @@ final class RetroStationUI {
 
     private void artworkOptions(RetroLibrary.Game game,Runnable parent){
         showDialog(DetoxDialogStyle.builder(host).setTitle("Game artwork")
-                .setItems(new String[]{"Find artwork online","Choose image from this device"},(d,n)->{
+                .setItems(new String[]{"Find artwork online","Search cover by name","Choose image from this device"},(d,n)->{
                     if(n==0)confirmOnlineArtwork(game,()->artworkOptions(game,parent));
+                    else if(n==1)promptCustomArtworkSearch(game,()->artworkOptions(game,parent));
                     else pickCover(game);
                 }).setNegativeButton("Back",(d,w)->{if(parent!=null)parent.run();}).create(),parent);
+    }
+
+    private void promptCustomArtworkSearch(RetroLibrary.Game game,Runnable parent){
+        EditText input=new EditText(host);
+        input.setSingleLine(true);
+        String seed=RetroArtworkPolicy.suggestedSearchTitle(game.name);
+        input.setText(seed);
+        input.setSelection(seed.length());
+        input.setHint("e.g. Super Mario World");
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setPadding(dp(16),dp(12),dp(16),dp(12));
+        AlertDialog d=DetoxDialogStyle.builder(host)
+                .setTitle("Search cover by name")
+                .setMessage("Enter the base game title for "+game.platform+". Checks box art, title screens, and gameplay snapshots from Libretro.")
+                .setView(input)
+                .setPositiveButton("Search",(dlg,w)->{
+                    String q=input.getText().toString().trim();
+                    if(q.isEmpty()){Toast.makeText(host,"Enter a game title first",Toast.LENGTH_SHORT).show();if(parent!=null)parent.run();return;}
+                    CancellationSignal request=cancel;
+                    job(()->downloadOnlineCover(game,q,request,false,BOXART_CATALOG_CACHE),this::showAfterCoverChange);
+                })
+                .setNegativeButton("Cancel",(dlg,w)->{if(parent!=null)parent.run();})
+                .create();
+        showDialog(d,parent);
     }
 
     private void confirmOnlineArtwork(RetroLibrary.Game game){confirmOnlineArtwork(game,()->gameMore(game));}
@@ -2757,10 +2789,13 @@ final class RetroStationUI {
                 .setNegativeButton("Cancel",(d,w)->parent.run()).create(),parent);
     }
 
-    private String downloadOnlineCover(RetroLibrary.Game game,CancellationSignal signal)throws Exception{return downloadOnlineCover(game,signal,false,BOXART_CATALOG_CACHE);}
-    private String downloadOnlineCover(RetroLibrary.Game game,CancellationSignal signal,boolean preserveStorage,Map<String,CatalogEntry> catalogCache)throws Exception{
+    private String downloadOnlineCover(RetroLibrary.Game game,CancellationSignal signal)throws Exception{return downloadOnlineCover(game,null,signal,false,BOXART_CATALOG_CACHE);}
+    private String downloadOnlineCover(RetroLibrary.Game game,CancellationSignal signal,boolean preserveStorage,Map<String,CatalogEntry> catalogCache)throws Exception{return downloadOnlineCover(game,null,signal,preserveStorage,catalogCache);}
+    private String downloadOnlineCover(RetroLibrary.Game game,String overrideQuery,CancellationSignal signal,boolean preserveStorage,Map<String,CatalogEntry> catalogCache)throws Exception{
         if(signal!=null)signal.throwIfCanceled();
-        List<String> names=RetroArtworkPolicy.onlineFilenames(game.name,game.platform);
+        String lookupName=(overrideQuery!=null&&!overrideQuery.trim().isEmpty())?overrideQuery.trim():game.name;
+        String lookupTitle=(overrideQuery!=null&&!overrideQuery.trim().isEmpty())?overrideQuery.trim():game.title();
+        List<String> names=RetroArtworkPolicy.onlineFilenames(lookupName,game.platform);
         String system=RetroArtworkPolicy.onlineSystem(game.platform);
         String repository=RetroArtworkPolicy.onlineRepository(game.platform);
         if(system==null||repository==null||names.isEmpty())throw new IOException("Online artwork is not available for this game system");
@@ -2771,7 +2806,8 @@ final class RetroStationUI {
             if(candidates.size()>=6)break;
         }
         boolean[] githubReachable={false},cdnReachable={false};IOException cdnFailure=null,githubFailure=null;
-        String cdn="https://thumbnails.libretro.com/"+android.net.Uri.encode(system)+"/Named_Boxarts/";
+        String encodedSystem=android.net.Uri.encode(system);
+        String cdn="https://thumbnails.libretro.com/"+encodedSystem+"/Named_Boxarts/";
         for(String file:candidates){
             if(signal!=null)signal.throwIfCanceled();
             try{Bitmap bitmap=fetchOnlineCover(cdn,file,cdnReachable,signal);if(bitmap!=null)return saveOnlineCover(game,bitmap,signal,preserveStorage);}
@@ -2779,7 +2815,7 @@ final class RetroStationUI {
         }
         List<String> catalog=fetchOnlineBoxartCatalog(repository,catalogCache!=null?catalogCache:BOXART_CATALOG_CACHE,signal);
         if(catalog!=null){
-            String matched=RetroArtworkPolicy.bestCatalogMatch(catalog,game.name,game.title(),game.platform);
+            String matched=RetroArtworkPolicy.bestCatalogMatch(catalog,lookupName,lookupTitle,game.platform);
             if(matched!=null&&!candidates.contains(matched)){
                 candidates.add(0,matched);
                 if(cdnFailure==null){
@@ -2795,11 +2831,31 @@ final class RetroStationUI {
             try{Bitmap bitmap=fetchOnlineCover(github,file,githubReachable,signal);if(bitmap!=null)return saveOnlineCover(game,bitmap,signal,preserveStorage);}
             catch(IOException network){if(signal!=null)signal.throwIfCanceled();githubFailure=network;break;}
         }
+        // Fallback to Libretro Title Screens and Gameplay Snapshots when Box Art is missing (helpful for hacks/translations/bootlegs).
+        if(cdnFailure==null){
+            for(String folder:RetroArtworkPolicy.onlineFolders()){
+                if("Named_Boxarts".equals(folder))continue;
+                String altCdn="https://thumbnails.libretro.com/"+encodedSystem+"/"+folder+"/";
+                for(String file:candidates){
+                    if(signal!=null)signal.throwIfCanceled();
+                    try{
+                        Bitmap bitmap=fetchOnlineCover(altCdn,file,cdnReachable,signal);
+                        if(bitmap!=null){
+                            saveOnlineCover(game,bitmap,signal,preserveStorage);
+                            return "Named_Titles".equals(folder)
+                                    ?"Title screen saved as cover art"
+                                    :"Gameplay snapshot saved as cover art";
+                        }
+                    }catch(IOException network){if(signal!=null)signal.throwIfCanceled();cdnFailure=network;break;}
+                }
+                if(cdnFailure!=null)break;
+            }
+        }
         if((githubFailure!=null&&!githubReachable[0])||(cdnFailure!=null&&!cdnReachable[0])||(githubFailure!=null&&cdnFailure!=null)){
             IOException cause=githubFailure!=null?githubFailure:cdnFailure;
             throw new IOException("Could not complete the online artwork lookup. Check the TV's internet connection and try again.",cause);
         }
-        return "No matching online cover was found. Multicarts and modified ROMs may not have catalog artwork; choose an image from this device instead.";
+        return "No matching online cover was found. Try 'Search cover by name' or Pause → 'Save Frame as Cover Art' while playing.";
     }
 
     private static final class BoundedInputStream extends FilterInputStream {

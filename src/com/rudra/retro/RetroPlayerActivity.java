@@ -1800,6 +1800,10 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 pauseActionTile("Video & Display  ›", false, accent, highContrast, this::showPauseVideoMenu),
                 pauseActionTile("Controls & Game  ›", false, accent, highContrast, this::showPauseControlsMenu),
                 0);
+        View saveCoverTile = pauseActionTile("Save Frame as Cover Art", false, accent, highContrast, this::saveCurrentFrameAsCover);
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(-1, dp(40));
+        scLp.topMargin = dp(8);
+        sheet.addView(saveCoverTile, scLp);
 
         LinearLayout footer = new LinearLayout(this);
         footer.setOrientation(LinearLayout.HORIZONTAL);
@@ -3215,6 +3219,51 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
                 }
             }
             android.widget.Toast.makeText(this, "Rewind state failed", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void saveCurrentFrameAsCover() {
+        if (closed || gameId == null || gameId.isEmpty() || library == null || gameView == null || io.isShutdown()) {
+            android.widget.Toast.makeText(this, "No active frame to save", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final android.graphics.Bitmap full = gameView.captureThumbnail();
+        if (full == null) {
+            android.widget.Toast.makeText(this, "Could not capture game frame", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String idSnapshot = gameId;
+        android.widget.Toast.makeText(this, "Saving frame as cover art…", android.widget.Toast.LENGTH_SHORT).show();
+        try {
+            io.execute(() -> {
+                android.graphics.Bitmap out = full;
+                boolean ok = false;
+                try {
+                    int maxW = 480;
+                    if (full.getWidth() > maxW && full.getHeight() > 0) {
+                        int targetH = Math.max(1, Math.round(full.getHeight() * (maxW / (float) full.getWidth())));
+                        out = android.graphics.Bitmap.createScaledBitmap(full, maxW, targetH, true);
+                    }
+                    library.setCover(idSnapshot, out);
+                    try {
+                        new File(getFilesDir(), "retro_cover_dirty").createNewFile();
+                    } catch (Exception ignored) {}
+                    ok = true;
+                } catch (Exception ignored) {
+                } finally {
+                    if (out != full && !out.isRecycled()) out.recycle();
+                    if (!full.isRecycled()) full.recycle();
+                }
+                final boolean saved = ok;
+                ui.post(() -> {
+                    if (closed || isFinishing()) return;
+                    android.widget.Toast.makeText(this,
+                            saved ? "Saved current frame as cover art" : "Could not save cover art",
+                            android.widget.Toast.LENGTH_SHORT).show();
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException shutdown) {
+            if (!full.isRecycled()) full.recycle();
         }
     }
 

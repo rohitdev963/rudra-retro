@@ -11,14 +11,15 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
   <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.2-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.3-38BDF8?style=flat-square&labelColor=0D1426" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
 </p>
 
 > **BYO-ROMs Notice:** Zero ROMs, BIOS files, or copyrighted game assets are bundled. Bring your own legally owned game files via Android Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) or upload directly from your phone over local Wi-Fi.
 
 ## Highlights
-- **Multi-System Console Shelf:** Clean D-pad TV UI with console glyphs, sorting, search, favorites, auto-theme accents, live diagnostics, and low-RAM motion gating.
+- **Custom & Hack ROM Artwork Support (v1.3.3):** Pause menu **Save Frame as Cover Art**, Box art **Search cover by name** (auto-prefilled stripped title), improved ROM hack/translation tag stripping, and Libretro `Named_Titles` / `Named_Snaps` fallback.
+- **Multi-System Console Shelf:** Clean D-pad TV & fullscreen portrait mobile UI with console glyphs, sorting, search, favorites, live themes, sky mood toggle, diagnostics, and low-RAM motion gating.
 - **Wireless QR Phone Gamepad:** Built-in local WebSocket gamepad & ROM uploader (`port 8766`) — scan the TV QR code with any phone browser, zero extra app required.
 - **Isolated `:retro` Process:** Emulation runs inside `RetroPlayerActivity` (`android:process=":retro"`) so crashes or memory spikes never disrupt the library UI.
 - **16 KB Page-Size Ready:** Custom JNI bridge (`librudraretro.so`, `com.rudra.retro.RetroNativeBridge`) compiled with `-Wl,-z,max-page-size=16384`.
@@ -37,12 +38,12 @@
 | JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
 
 ## Install Release APK
-1. Download `Rudra-Retro-1.3.2-release.apk` and `Rudra-Retro-1.3.2-release.apk.sha256` from the [Releases](../../releases) page.
+1. Download `Rudra-Retro-1.3.3-release.apk` and `Rudra-Retro-1.3.3-release.apk.sha256` from the [Releases](../../releases) page.
 2. Verify checksum and install via ADB:
 
 ```bash
-sha256sum -c Rudra-Retro-1.3.2-release.apk.sha256
-adb install -r Rudra-Retro-1.3.2-release.apk
+sha256sum -c Rudra-Retro-1.3.3-release.apk.sha256
+adb install -r Rudra-Retro-1.3.3-release.apk
 ```
 
 Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).
@@ -69,6 +70,7 @@ Use `KEYSTORE_PATH`, `KEYSTORE_ALIAS`, and `KEYSTORE_PASS` environment variables
 
 ## Architecture
 - `src/com/rudra/retro/RetroMainActivity.java` — Standalone Leanback/phone entry screen
+- `src/com/rudra/retro/RetroArtworkPolicy.java` — ROM hack/translation tag stripping, suggested search title normalization, and Libretro folder fallback
 - `src/com/rudra/retro/RetroStationUI.java` — Console shelf, filtering, artwork/cheats fetch, QR pairing dialog
 - `src/com/rudra/retro/RetroPlayerActivity.java` — Isolated `:retro` emulator host (audio, input, states, rewind)
 - `src/com/rudra/retro/RetroSettingsPanel.java` — Responsive TV/portrait settings hub with themes, sky mood & core options
