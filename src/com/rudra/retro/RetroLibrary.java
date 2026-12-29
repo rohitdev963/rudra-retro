@@ -231,7 +231,14 @@ final class RetroLibrary {
                         if(g.uri==null||g.uri.isEmpty())continue;
                         String scheme=Uri.parse(g.uri).getScheme();
                         boolean validSource="content".equals(scheme)||bundledPath(g.uri)!=null||uploadedName(g.uri)!=null;
-                        if(g.id.equals(id(g.uri))&&validSource&&RetroGamePolicy.isCompatiblePlatform(g.name,g.platform))result.add(g);
+                        if(g.id.equals(id(g.uri))&&validSource&&RetroGamePolicy.isCompatiblePlatform(g.name,g.platform)){
+                            // Auto-upgrade legacy cached PS1 entries whose folder/name clearly identifies PS2, PSP, DC, Saturn, GC, Wii, or Sega CD.
+                            if("PlayStation".equals(g.platform)){
+                                String hint=RetroGamePolicy.discPlatformHint(g.name,Uri.decode(g.uri));
+                                if(hint!=null&&RetroEmulators.supports(app,hint))g.platform=hint;
+                            }
+                            result.add(g);
+                        }
                     }
                     r.endArray();
                 }else r.skipValue();
@@ -245,10 +252,10 @@ final class RetroLibrary {
     }
     boolean needsDiscRescan(){
         File base=file.getBaseFile();
-        if(lastReadVersion>=3&&base.exists()&&base.lastModified()==lastReadModified&&base.length()==lastReadSize)return false;
+        if(lastReadVersion>=4&&base.exists()&&base.lastModified()==lastReadModified&&base.length()==lastReadSize)return false;
         try{
             return withCrossProcessLock(()->{
-                if(!base.exists()&&!new File(base+".bak").exists()){lastReadVersion=3;return false;}
+                if(!base.exists()&&!new File(base+".bak").exists()){lastReadVersion=4;return false;}
                 int version=1;
                 boolean hasDisc=false;
                 try(InputStream in=new BufferedInputStream(file.openRead(),32*1024);
@@ -258,7 +265,7 @@ final class RetroLibrary {
                         String key=r.nextName();
                         if("version".equals(key)){
                             version=(int)readOptLong(r,1L);
-                            if(version>=3){lastReadVersion=version;lastReadModified=base.exists()?base.lastModified():0L;lastReadSize=base.exists()?base.length():0L;return false;}
+                            if(version>=4){lastReadVersion=version;lastReadModified=base.exists()?base.lastModified():0L;lastReadSize=base.exists()?base.length():0L;return false;}
                         }else if("games".equals(key)&&r.peek()==android.util.JsonToken.BEGIN_ARRAY){
                             r.beginArray();
                             while(r.hasNext()){
@@ -282,16 +289,16 @@ final class RetroLibrary {
                 lastReadVersion=version;
                 lastReadModified=base.exists()?base.lastModified():0L;
                 lastReadSize=base.exists()?base.length():0L;
-                return version<3&&hasDisc;
+                return version<4&&hasDisc;
             });
         }catch(Exception ignored){}
         return false;
     }
     private void write(List<Game> games)throws Exception{
         if(games.size()>MAX_CACHED_GAMES)throw new IOException("Game index is too large; remove a game folder before saving changes");
-        JSONArray rows=new JSONArray();for(Game g:games)rows.put(g.json());byte[] data=new JSONObject().put("version",3).put("games",rows).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        JSONArray rows=new JSONArray();for(Game g:games)rows.put(g.json());byte[] data=new JSONObject().put("version",4).put("games",rows).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         if(data.length>8*1024*1024)throw new IOException("Library metadata exceeds 8 MB; choose smaller folders");
-        FileOutputStream out=null;try{out=file.startWrite();out.write(data);file.finishWrite(out);File base=file.getBaseFile();lastReadVersion=3;lastReadModified=base.exists()?base.lastModified():0L;lastReadSize=base.exists()?base.length():0L;}catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
+        FileOutputStream out=null;try{out=file.startWrite();out.write(data);file.finishWrite(out);File base=file.getBaseFile();lastReadVersion=4;lastReadModified=base.exists()?base.lastModified():0L;lastReadSize=base.exists()?base.length():0L;}catch(Exception e){if(out!=null)file.failWrite(out);throw e;}
     }
     List<Game> games()throws Exception{return withCrossProcessLock(this::allGames);}
     Game get(String id)throws Exception{for(Game g:games())if(g.id.equals(id))return g;throw new IOException("Game is no longer in the library");}
@@ -550,11 +557,13 @@ final class RetroLibrary {
                     List<String> cachedRefs=cueRefsCache.get(uri);
                     platform=detectCuePlatform(resolver,cachedRefs!=null?cachedRefs:cueReferencedFiles(resolver,Uri.parse(uri)),dirFiles,name,parentRel);
                 }else if("chd".equals(ext)||"iso".equals(ext)){
+                    // Folder/filename hints override generic ISO-9660 "PLAYSTATION" headers because PS2 & PSP discs share that volume identifier.
+                    String hint=RetroGamePolicy.discPlatformHint(name,parentRel);
                     String hit=probeDiscHeader(resolver,Uri.parse(uri));
-                    if(hit!=null)platform=hit;
-                    else{
-                        String hint=RetroGamePolicy.discPlatformHint(name,parentRel);
-                        if(hint!=null)platform=hint;
+                    if(hit!=null){
+                        platform=("PlayStation".equals(hit)&&hint!=null)?hint:hit;
+                    }else if(hint!=null){
+                        platform=hint;
                     }
                 }else if("m3u".equals(ext)){
                     String hint=RetroGamePolicy.discPlatformHint(name,parentRel);
@@ -685,6 +694,7 @@ final class RetroLibrary {
         }catch(Exception ignored){return ZIP_INVALID;}
     }
     private static String detectCuePlatform(ContentResolver resolver,List<String> refs,Map<String,String> dirFiles,String cueName,String parentRel){
+        String hint=RetroGamePolicy.discPlatformHint(cueName,parentRel);
         for(String ref:refs){
             String lower=ref.toLowerCase(Locale.ROOT);
             String sibling=dirFiles.get(lower);
@@ -694,10 +704,9 @@ final class RetroLibrary {
             }
             if(sibling!=null){
                 String hit=probeDiscHeader(resolver,Uri.parse(sibling));
-                if(hit!=null)return hit;
+                if(hit!=null)return ("PlayStation".equals(hit)&&hint!=null)?hint:hit;
             }
         }
-        String hint=RetroGamePolicy.discPlatformHint(cueName,parentRel);
         if(hint!=null)return hint;
         return "PlayStation";
     }

@@ -15,6 +15,8 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -30,6 +32,8 @@ public final class RetroMainActivity extends Activity {
     private RetroStationUI retro;
     private boolean libraryAutoOpened;
     private TextView statusLine;
+    private TextView eyebrowView;
+    private TextView openLibraryBtn;
     private XmbSilkWaveView silkBackdrop;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
@@ -37,7 +41,15 @@ public final class RetroMainActivity extends Activity {
         Window w = getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(0xFF0D0D0F));
-            if (Build.VERSION.SDK_INT >= 28) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowManager.LayoutParams lp = w.getAttributes();
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                w.setAttributes(lp);
+                w.setDecorFitsSystemWindows(false);
+            } else if (Build.VERSION.SDK_INT >= 28) {
                 WindowManager.LayoutParams lp = w.getAttributes();
                 lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                 w.setAttributes(lp);
@@ -61,6 +73,7 @@ public final class RetroMainActivity extends Activity {
 
         retro = new RetroStationUI(this, this::updateStatus);
         setContentView(buildLandingView());
+        applyImmersiveFullscreen();
         updateStatus();
     }
 
@@ -68,15 +81,22 @@ public final class RetroMainActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(0xFF0D0D0F);
+        int themeAccent = retro != null ? retro.activeThemeAccent() : RetroStationUI.retroAccentColor(this);
         XmbSilkWaveView silk = new XmbSilkWaveView(this, true);
-        silk.setAccentColor(0xFF48F0C8);
+        silk.setDaylightMode(retro != null && retro.isDaylightBackdrop());
+        silk.setAccentColor(themeAccent);
+        silk.setPaused(retro != null && !retro.isBackdropEnabled());
         silkBackdrop = silk;
         root.addView(silk, new FrameLayout.LayoutParams(-1, -1));
 
+        boolean isPortrait = getResources().getDisplayMetrics().heightPixels > getResources().getDisplayMetrics().widthPixels;
+        final int basePadH = Math.round((isPortrait ? 24 : 32) * d);
+        final int basePadTop = Math.round(28 * d);
+        final int basePadBottom = Math.round((isPortrait ? 64 : 28) * d);
         LinearLayout center = new LinearLayout(this);
         center.setOrientation(LinearLayout.VERTICAL);
         center.setGravity(Gravity.CENTER_HORIZONTAL);
-        center.setPadding(Math.round(32 * d), Math.round(28 * d), Math.round(32 * d), Math.round(28 * d));
+        center.setPadding(basePadH, basePadTop, basePadH, basePadBottom);
 
         // Option 3 Rudra brand lockup
         LinearLayout brand = new LinearLayout(this);
@@ -96,7 +116,8 @@ public final class RetroMainActivity extends Activity {
         TextView eyebrow = new TextView(this);
         boolean isTv = getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         eyebrow.setText(isTv ? "●  RETRO TV" : "●  RETRO");
-        eyebrow.setTextColor(0xFF48F0C8);
+        eyebrow.setTextColor(themeAccent);
+        eyebrowView = eyebrow;
         eyebrow.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         eyebrow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         eyebrow.setLetterSpacing(0.18f);
@@ -129,46 +150,74 @@ public final class RetroMainActivity extends Activity {
         sp.bottomMargin = Math.round(26 * d);
         center.addView(statusLine, sp);
 
-        HorizontalScrollView buttonScroller = new HorizontalScrollView(this);
-        buttonScroller.setHorizontalScrollBarEnabled(false);
-        buttonScroller.setFillViewport(true);
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(Gravity.CENTER);
+        TextView openBtn = makePill("Open Library", true, isPortrait, d, () -> { if (retro != null) retro.open(); });
+        openLibraryBtn = openBtn;
+        TextView padBtn = makePill("QR Gamepad", false, isPortrait, d, () -> { if (retro != null) retro.pairPhones(); });
+        TextView settingsBtn = makePill("Settings", false, isPortrait, d, () -> { if (retro != null) retro.settings(); });
+        TextView diagBtn = makePill("Diagnostics", false, isPortrait, d, () -> RetroStationWatchdog.showDiagnosticsDialog(this));
 
-        TextView openBtn = makePill("Open Library", true, d, () -> { if (retro != null) retro.open(); });
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(-2, -2);
-        b1.rightMargin = Math.round(12 * d);
-        buttons.addView(openBtn, b1);
+        if (isPortrait) {
+            LinearLayout gridWrap = new LinearLayout(this);
+            gridWrap.setOrientation(LinearLayout.VERTICAL);
+            gridWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+            int gap = Math.round(10 * d);
 
-        TextView padBtn = makePill("QR Gamepad", false, d, () -> { if (retro != null) retro.pairPhones(); });
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(-2, -2);
-        b2.rightMargin = Math.round(12 * d);
-        buttons.addView(padBtn, b2);
+            LinearLayout row1 = new LinearLayout(this);
+            row1.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams g1 = new LinearLayout.LayoutParams(0, -2, 1f);
+            g1.rightMargin = gap;
+            row1.addView(openBtn, g1);
+            row1.addView(padBtn, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView settingsBtn = makePill("Settings", false, d, () -> { if (retro != null) retro.settings(); });
-        LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(-2, -2);
-        b3.rightMargin = Math.round(12 * d);
-        buttons.addView(settingsBtn, b3);
+            LinearLayout row2 = new LinearLayout(this);
+            row2.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams g2 = new LinearLayout.LayoutParams(0, -2, 1f);
+            g2.rightMargin = gap;
+            row2.addView(settingsBtn, g2);
+            row2.addView(diagBtn, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView diagBtn = makePill("Diagnostics", false, d, () -> RetroStationWatchdog.showDiagnosticsDialog(this));
-        buttons.addView(diagBtn);
+            gridWrap.addView(row1, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams r2Lp = new LinearLayout.LayoutParams(-1, -2);
+            r2Lp.topMargin = gap;
+            gridWrap.addView(row2, r2Lp);
+            center.addView(gridWrap, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            HorizontalScrollView buttonScroller = new HorizontalScrollView(this);
+            buttonScroller.setHorizontalScrollBarEnabled(false);
+            buttonScroller.setFillViewport(true);
+            LinearLayout buttons = new LinearLayout(this);
+            buttons.setOrientation(LinearLayout.HORIZONTAL);
+            buttons.setGravity(Gravity.CENTER);
 
-        buttonScroller.addView(buttons, new HorizontalScrollView.LayoutParams(-1, -2));
-        center.addView(buttonScroller, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(-2, -2);
+            b1.rightMargin = Math.round(12 * d);
+            buttons.addView(openBtn, b1);
+
+            LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(-2, -2);
+            b2.rightMargin = Math.round(12 * d);
+            buttons.addView(padBtn, b2);
+
+            LinearLayout.LayoutParams b3 = new LinearLayout.LayoutParams(-2, -2);
+            b3.rightMargin = Math.round(12 * d);
+            buttons.addView(settingsBtn, b3);
+
+            buttons.addView(diagBtn);
+
+            buttonScroller.addView(buttons, new HorizontalScrollView.LayoutParams(-1, -2));
+            center.addView(buttonScroller, new LinearLayout.LayoutParams(-1, -2));
+        }
 
         TextView foot = new TextView(this);
-        foot.setText("BYO ROMs · NES · SNES · N64 · NDS · GB/GBA · Genesis · Saturn · DC · Arcade · PS1/PS2 · PSP · GC/Wii");
-        foot.setTextColor(0x70B4C8DE);
-        foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        foot.setText("BYO ROMs · NES · SNES · N64 · NDS · GB/GBA · Genesis\nSaturn · Dreamcast · Arcade · PS1 · PS2 · PSP · GC/Wii");
+        foot.setTextColor(0x9CB4C8DE);
+        foot.setTextSize(TypedValue.COMPLEX_UNIT_SP, isPortrait ? 11f : 11.5f);
+        foot.setLineSpacing(Math.round(3 * d), 1f);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-2, -2);
         fp.topMargin = Math.round(22 * d);
         center.addView(foot, fp);
 
         root.addView(center, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-        final int basePadH = Math.round(32 * d);
-        final int basePadV = Math.round(28 * d);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 28 && insets != null) {
                 android.view.DisplayCutout cutout = insets.getDisplayCutout();
@@ -176,7 +225,7 @@ public final class RetroMainActivity extends Activity {
                 int t = cutout != null ? cutout.getSafeInsetTop() : 0;
                 int r = cutout != null ? cutout.getSafeInsetRight() : 0;
                 int b = cutout != null ? cutout.getSafeInsetBottom() : 0;
-                center.setPadding(basePadH + l, basePadV + t, basePadH + r, basePadV + b);
+                center.setPadding(basePadH + l, basePadTop + t, basePadH + r, basePadBottom + b);
             }
             return insets;
         });
@@ -185,17 +234,19 @@ public final class RetroMainActivity extends Activity {
         return root;
     }
 
-    private TextView makePill(String label, boolean primary, float d, Runnable onClick) {
+    private TextView makePill(String label, boolean primary, boolean compactPad, float d, Runnable onClick) {
         TextView btn = new TextView(this);
         btn.setText(label);
         btn.setFocusable(true);
         btn.setClickable(true);
         btn.setGravity(Gravity.CENTER);
         btn.setSingleLine(true);
+        btn.setEllipsize(android.text.TextUtils.TruncateAt.END);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         btn.setMinHeight(Math.round(44 * d));
-        btn.setPadding(Math.round(22 * d), Math.round(12 * d), Math.round(22 * d), Math.round(12 * d));
+        int padH = Math.round((compactPad ? 14 : 22) * d);
+        btn.setPadding(padH, Math.round(12 * d), padH, Math.round(12 * d));
         applyPillStyle(btn, primary, false, d);
         btn.setOnFocusChangeListener((v, focused) -> {
             applyPillStyle(btn, primary, focused, d);
@@ -206,16 +257,17 @@ public final class RetroMainActivity extends Activity {
     }
 
     private void applyPillStyle(TextView btn, boolean primary, boolean focused, float d) {
+        int accent = retro != null ? retro.activeThemeAccent() : RetroStationUI.retroAccentColor(this);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(999f * d);
         if (focused) {
-            bg.setColor(0xFF48F0C8);
+            bg.setColor(accent);
             bg.setStroke(Math.max(1, Math.round(2 * d)), 0xFFFFFFFF);
             btn.setTextColor(0xFF04151C);
         } else if (primary) {
-            bg.setColor(0x2E48F0C8);
-            bg.setStroke(Math.max(1, Math.round(1.2f * d)), 0xAA48F0C8);
-            btn.setTextColor(0xFFE8FFF9);
+            bg.setColor((accent & 0x00FFFFFF) | 0x2E000000);
+            bg.setStroke(Math.max(1, Math.round(1.2f * d)), (accent & 0x00FFFFFF) | 0xAA000000);
+            btn.setTextColor(0xFFF2F7FB);
         } else {
             bg.setColor(0x20152236);
             bg.setStroke(Math.max(1, Math.round(d)), 0x44B4C8DE);
@@ -232,6 +284,14 @@ public final class RetroMainActivity extends Activity {
 
     private void updateStatus() {
         if (statusLine == null || retro == null) return;
+        int accent = retro.activeThemeAccent();
+        if (silkBackdrop != null) {
+            silkBackdrop.setDaylightMode(retro.isDaylightBackdrop());
+            silkBackdrop.setAccentColor(accent);
+            silkBackdrop.setPaused(!retro.isBackdropEnabled());
+        }
+        if (eyebrowView != null) eyebrowView.setTextColor(accent);
+        if (openLibraryBtn != null) applyPillStyle(openLibraryBtn, true, openLibraryBtn.isFocused(), getResources().getDisplayMetrics().density);
         String last = retro.lastPlayedTitle();
         statusLine.setVisibility(View.VISIBLE);
         if (last != null && !last.isEmpty()) {
@@ -241,9 +301,39 @@ public final class RetroMainActivity extends Activity {
         }
     }
 
+    @SuppressWarnings("deprecation")
+    private void applyImmersiveFullscreen() {
+        Window w = getWindow();
+        if (w == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            w.setDecorFitsSystemWindows(false);
+            WindowInsetsController ctrl = w.getInsetsController();
+            if (ctrl != null) {
+                ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                return;
+            }
+        }
+        View decor = w.getDecorView();
+        if (decor == null) return;
+        decor.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+    }
+
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyImmersiveFullscreen();
+    }
+
     @Override protected void onResume() {
         super.onResume();
-        if (silkBackdrop != null) silkBackdrop.setPaused(false);
+        applyImmersiveFullscreen();
+        if (silkBackdrop != null) silkBackdrop.setPaused(retro != null && !retro.isBackdropEnabled());
         if (retro != null) retro.resume();
         updateStatus();
         if (!libraryAutoOpened) {

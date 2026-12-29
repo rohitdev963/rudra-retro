@@ -286,13 +286,15 @@ final class RetroGamePolicy {
     /** Detects disc-based console hints from folder or file names for ambiguous .iso/.chd/.cue/.m3u images. */
     static String discPlatformHint(String name,String parentRel){
         if(hasSegaCdHint(name,parentRel))return "Sega CD";
-        String combined=((name==null?"":name)+" "+(parentRel==null?"":parentRel)).toLowerCase(Locale.ROOT);
-        if(combined.contains("/ps2/")||combined.contains(" ps2")||combined.startsWith("ps2")||combined.contains("playstation 2")||combined.contains("playstation2"))return "PS2";
-        if(combined.contains("/psp/")||combined.contains(" psp")||combined.startsWith("psp")||combined.contains("playstation portable"))return "PSP";
-        if(combined.contains("dreamcast")||combined.contains("/dc/"))return "Dreamcast";
-        if(combined.contains("saturn"))return "Saturn";
-        if(combined.contains("gamecube")||combined.contains("/gc/")||combined.contains("ngc"))return "GameCube";
-        if(combined.contains("/wii/")||combined.contains(" wii"))return "Wii";
+        String raw=((name==null?"":name)+" "+(parentRel==null?"":parentRel)).toLowerCase(Locale.ROOT);
+        // Normalize separators into single spaces so tokens match "/PS2/", "_ps2", "-ps2", "(ps2)", "[ps2]", and exact folder "ps2".
+        String padded=" "+raw.replaceAll("[/\\\\_\\-()\\[\\].:,]+"," ").replaceAll("\\s+"," ")+" ";
+        if(padded.contains(" ps2 ")||padded.contains(" playstation 2 ")||padded.contains(" playstation2 "))return "PS2";
+        if(padded.contains(" psp ")||padded.contains(" playstation portable "))return "PSP";
+        if(padded.contains(" dreamcast ")||padded.contains(" dc "))return "Dreamcast";
+        if(padded.contains(" saturn "))return "Saturn";
+        if(padded.contains(" gamecube ")||padded.contains(" gc ")||padded.contains(" ngc "))return "GameCube";
+        if(padded.contains(" wii "))return "Wii";
         return null;
     }
 

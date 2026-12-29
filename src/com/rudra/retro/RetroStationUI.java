@@ -325,7 +325,10 @@ final class RetroStationUI {
     }
     private void message(String title,String text,Runnable back){showDialog(DetoxDialogStyle.builder(host).setTitle(title).setMessage(text).setPositiveButton("Back",(d,w)->{if(back!=null)back.run();}).create(),back);}
     void open(){if(enabled())show();else settings();}
-    String lastPlayedTitle(){return cachedLastPlayedTitle;}
+    String lastPlayedTitle(){return cachedLastPlayedTitle!=null?cachedLastPlayedTitle:prefs.getString("lastPlayedTitle",null);}
+    boolean isDaylightBackdrop(){return prefs.getBoolean("retroDaylightBackdrop",false);}
+    boolean isBackdropEnabled(){return prefs.getBoolean("terrainBackdropEnabled",true);}
+    int activeThemeAccent(){return THEME_ACCENTS[retroTheme()];}
     RetroLibrary.Game lastPlayedGame(){return cachedLastPlayedGame;}
     void resumeLast(){
         RetroLibrary.Game best=cachedLastPlayedGame;
@@ -365,6 +368,14 @@ final class RetroStationUI {
                 @Override public void onThemeChanged(int index){
                     prefs.edit().putInt("retroTheme",index).putBoolean("retroAutoTheme",false).apply();
                     syncLiveThemeSurface(true);
+                }
+                @Override public void onBackdropMoodChanged(boolean daylight){
+                    if(silkWaveView!=null)silkWaveView.setDaylightMode(daylight);
+                    changed.run();
+                }
+                @Override public void onBackdropEnabledChanged(boolean enabled){
+                    if(silkWaveView!=null)silkWaveView.setPaused(!enabled);
+                    changed.run();
                 }
                 @Override public void openLibrary(){ if(enabled())show(); }
                 @Override public void openFolders(){ if(settingsPanel!=null)settingsPanel.dismiss(); foldersOpenedFromLibrary=false; folders(); }
@@ -830,15 +841,19 @@ final class RetroStationUI {
         final int availH=Math.max(dp(260),rawScreenH-safeInsets[1]-safeInsets[3]);
         final float uiDensity=host.getResources().getDisplayMetrics().density;
         final boolean compact=rawScreenH/uiDensity<700f;
-        final boolean shortPhone=touchMobile&&(availH/uiDensity<380f);
-        final int heroHeight=dp(touchMobile?(shortPhone?86:98):(compact?106:126));
-        final int shelfHeight=dp(touchMobile?(shortPhone?162:192):(compact?148:172));
+        final boolean portraitMobile=touchMobile&&(rawScreenH>rawScreenW);
+        final boolean shortPhone=touchMobile&&!portraitMobile&&(availH/uiDensity<380f);
+        final int heroHeight=portraitMobile?ViewGroup.LayoutParams.WRAP_CONTENT:dp(touchMobile?(shortPhone?86:98):(compact?106:126));
+        final int shelfHeight=dp(touchMobile?(portraitMobile?220:(shortPhone?162:192)):(compact?148:172));
         FrameLayout dialogRoot=new FrameLayout(host);
         int themeIdx=retroTheme();
         if(touchMobile){
-            dialogRoot.setBackgroundColor(0xFF0D0D0F);
+            boolean daylight=prefs.getBoolean("retroDaylightBackdrop",false);
+            dialogRoot.setBackgroundColor(daylight?0xFF213E5E:0xFF0D0D0F);
             XmbSilkWaveView silk=new XmbSilkWaveView(host,uiMotionAllowed());
+            silk.setDaylightMode(daylight);
             silk.setAccentColor(THEME_ACCENTS[themeIdx]);
+            silk.setPaused(!isBackdropEnabled());
             silkWaveView=silk;
             dialogRoot.addView(silk,new FrameLayout.LayoutParams(-1,-1));
         }else{
@@ -863,7 +878,8 @@ final class RetroStationUI {
         LinearLayout arcade=new LinearLayout(host);
         arcade.setOrientation(LinearLayout.VERTICAL);
         if(touchMobile){
-            arcade.setPadding(safeInsets[0]+dp(18),safeInsets[1]+dp(10),safeInsets[2]+dp(18),safeInsets[3]+dp(10));
+            int sidePad=dp(portraitMobile?14:18);
+            arcade.setPadding(safeInsets[0]+sidePad,safeInsets[1]+dp(10),safeInsets[2]+sidePad,safeInsets[3]+dp(10));
             dialogRoot.addView(arcade,new FrameLayout.LayoutParams(-1,-1));
         }else{
             arcade.setPadding(dp(compact?16:22),dp(compact?8:11),dp(compact?16:22),dp(compact?8:11));
@@ -889,25 +905,31 @@ final class RetroStationUI {
 
         LinearLayout top=new LinearLayout(host);top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(0,0,0,dp(compact?4:6));
+        LinearLayout topRow2=portraitMobile?new LinearLayout(host):null;
+        if(topRow2!=null){topRow2.setGravity(Gravity.CENTER_VERTICAL);topRow2.setPadding(0,0,0,dp(4));}
+        LinearLayout filterHost=topRow2!=null?topRow2:top;
 
         final int selectedFilterIdx=activeFilterIdx;
         final int pillMinH=dp(touchMobile?40:(compact?32:34));
-        final int pillPadH=dp(touchMobile?14:12);
+        final int pillPadH=dp(portraitMobile?10:(touchMobile?14:12));
         if(touchMobile){
-            TextView brandTitle=arcadeText("Rudra Retro",16,0xFFF5F5F7);
+            TextView brandTitle=arcadeText("Rudra Retro",portraitMobile?15:16,0xFFF5F5F7);
             brandTitle.setTypeface(CartridgeCover.TITLE_TYPEFACE);
             brandTitle.setLetterSpacing(-0.02f);
             brandTitle.setSingleLine(true);
+            brandTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             brandTitle.setIncludeFontPadding(false);
-            LinearLayout.LayoutParams btLp=new LinearLayout.LayoutParams(-2,-2);
-            btLp.rightMargin=dp(14);
+            LinearLayout.LayoutParams btLp=portraitMobile
+                    ?new LinearLayout.LayoutParams(0,-2,1f)
+                    :new LinearLayout.LayoutParams(-2,-2);
+            btLp.rightMargin=dp(portraitMobile?8:14);
             top.addView(brandTitle,btLp);
         }
         TextView systemDropdown=libraryButton(activeShort+"  ▾",null);
         systemDropdown.setSingleLine(true);systemDropdown.setSelected(true);
         if(touchMobile){
             themedButtons.remove(systemDropdown);
-            systemDropdown.setBackground(mobileMattePillBackground(false));
+            systemDropdown.setBackground(mobileTintedPillBackground(THEME_ACCENTS[themeIdx]));
             systemDropdown.setTextColor(0xFFF5F5F7);
         }else{
             systemDropdown.setBackground(retroNeonSelectionBackground());
@@ -919,8 +941,8 @@ final class RetroStationUI {
             filter=filterValues.get(pick);
             showGames(all,true);
         }));
-        LinearLayout.LayoutParams sysLp=new LinearLayout.LayoutParams(-2,-2);sysLp.rightMargin=dp(touchMobile?8:6);
-        top.addView(systemDropdown,sysLp);
+        LinearLayout.LayoutParams sysLp=new LinearLayout.LayoutParams(-2,touchMobile?pillMinH:-2);sysLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
+        filterHost.addView(systemDropdown,sysLp);
         final TextView activeSystem=systemDropdown;
         activeSystemButton=systemDropdown;
         TextView clearFilterChip=null;
@@ -931,8 +953,8 @@ final class RetroStationUI {
             clearFilterChip.setMinHeight(pillMinH);clearFilterChip.setMinWidth(pillMinH);
             clearFilterChip.setTextSize(13f);clearFilterChip.setPadding(dp(8),dp(2),dp(8),dp(2));
             clearFilterChip.setContentDescription("Reset console filter to All Consoles");
-            LinearLayout.LayoutParams cfLp=new LinearLayout.LayoutParams(-2,-2);cfLp.rightMargin=dp(touchMobile?8:6);
-            top.addView(clearFilterChip,cfLp);
+            LinearLayout.LayoutParams cfLp=new LinearLayout.LayoutParams(-2,-2);cfLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
+            filterHost.addView(clearFilterChip,cfLp);
         }
 
         String[] sortShort={"A–Z","Recent","★ First"};
@@ -945,51 +967,58 @@ final class RetroStationUI {
             sortMode=pick;
             showGames(all,false);
         }));
-        LinearLayout.LayoutParams sortLp=new LinearLayout.LayoutParams(-2,-2);sortLp.rightMargin=dp(touchMobile?8:6);
-        top.addView(sortAction,sortLp);
-        boolean gridMode=prefs.getBoolean("retroLibraryViewGrid",false);
+        LinearLayout.LayoutParams sortLp=new LinearLayout.LayoutParams(-2,touchMobile?pillMinH:-2);sortLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
+        filterHost.addView(sortAction,sortLp);
+        boolean gridMode=prefs.getBoolean("retroLibraryViewGrid",portraitMobile);
         TextView viewToggle=libraryButton(gridMode?"Shelf":"Grid",null);
-        if(touchMobile){themedButtons.remove(viewToggle);viewToggle.setBackground(mobileMattePillBackground(gridMode));viewToggle.setTextColor(gridMode?0xFF0E0E10:0xFFE4E4E7);}
+        if(touchMobile){themedButtons.remove(viewToggle);MenuTypography.skip(viewToggle);viewToggle.setBackground(mobileMattePillBackground(gridMode));viewToggle.setTextColor(gridMode?0xFF0E0E10:0xFFE4E4E7);viewToggle.setShadowLayer(0f,0f,0f,Color.TRANSPARENT);}
         viewToggle.setMinHeight(pillMinH);viewToggle.setTextSize(11.5f);viewToggle.setPadding(pillPadH,dp(4),pillPadH,dp(4));viewToggle.setSingleLine(true);
         viewToggle.setContentDescription("Switch between Grid and Shelf game layout");
         viewToggle.setOnClickListener(v->{
             prefs.edit().putBoolean("retroLibraryViewGrid",!gridMode).apply();
             showGames(all,false);
         });
-        LinearLayout.LayoutParams vtLp=new LinearLayout.LayoutParams(-2,-2);vtLp.rightMargin=dp(touchMobile?10:6);
-        top.addView(viewToggle,vtLp);
+        LinearLayout.LayoutParams vtLp=new LinearLayout.LayoutParams(-2,touchMobile?pillMinH:-2);vtLp.rightMargin=dp(portraitMobile?6:(touchMobile?10:6));
+        filterHost.addView(viewToggle,vtLp);
         final String gameCountLabel=games.size()==1?"1 game":games.size()+" games";
         if(touchMobile){
+            if(portraitMobile)topRow2.addView(new View(host),new LinearLayout.LayoutParams(0,1,1));
             TextView inlineCount=arcadeText(gameCountLabel,11,0xFF7A7A85);
             inlineCount.setFontFeatureSettings("tnum");
             inlineCount.setSingleLine(true);
             inlineCount.setIncludeFontPadding(false);
-            top.addView(inlineCount,new LinearLayout.LayoutParams(-2,-2));
+            filterHost.addView(inlineCount,new LinearLayout.LayoutParams(-2,-2));
         }
 
-        top.addView(new View(host),new LinearLayout.LayoutParams(0,1,1));
+        if(!portraitMobile)top.addView(new View(host),new LinearLayout.LayoutParams(0,1,1));
 
-        LinearLayout searchRow=new LinearLayout(host);searchRow.setGravity(Gravity.CENTER_VERTICAL);searchRow.setPadding(0,dp(3),0,dp(6));
+        LinearLayout searchRow=new LinearLayout(host);searchRow.setGravity(Gravity.CENTER_VERTICAL);
+        searchRow.setPadding(dp(touchMobile?4:0),dp(touchMobile?5:3),dp(touchMobile?2:0),dp(touchMobile?8:6));
+        searchRow.setClipChildren(false);searchRow.setClipToPadding(false);
         searchRow.setVisibility(searchExpanded?View.VISIBLE:View.GONE);
         LinearLayout searchWell=new LinearLayout(host);searchWell.setGravity(Gravity.CENTER_VERTICAL);
-        final int searchRowH=dp(touchMobile?44:(compact?40:44));
-        searchWell.setPadding(dp(11),0,dp(10),0);searchWell.setMinimumHeight(searchRowH);
+        final int searchRowH=dp(touchMobile?48:(compact?40:44));
+        searchWell.setPadding(dp(touchMobile?14:11),0,dp(touchMobile?5:10),0);searchWell.setMinimumHeight(searchRowH);
+        final CurvySearchWellDrawable curvyWell=touchMobile?new CurvySearchWellDrawable(uiDensity,10f,uiMotionAllowed()):null;
+        final CurvySearchWellDrawable.FilterChipDrawable curvyFilterBg=touchMobile?new CurvySearchWellDrawable.FilterChipDrawable(uiDensity,8f,uiMotionAllowed()):null;
         if(touchMobile){
-            android.graphics.drawable.GradientDrawable mobileWell=new android.graphics.drawable.GradientDrawable();
-            mobileWell.setColor(0xFF18181D);mobileWell.setCornerRadius(dp(10));
-            mobileWell.setStroke(Math.max(1,dp(1)),0x20FFFFFF);
-            searchWell.setBackground(mobileWell);
+            searchWell.setBackground(curvyWell);
+            curvyWell.attachTo(searchWell);
+            curvyWell.setActive(searchExpanded);
         }else{
             searchWell.setBackground(latticeSearchWellDrawable(dp(10),uiDensity,false));
         }
         ImageView searchIcon=new ImageView(host);
-        searchIcon.setImageDrawable(latticeMagnifierDrawable(uiDensity,0xFF8FB0C6));
+        searchIcon.setImageDrawable(touchMobile?CurvySearchWellDrawable.searchIconDrawable(uiDensity):latticeMagnifierDrawable(uiDensity,0xFF8FB0C6));
         searchIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(16),dp(16));iconLp.rightMargin=dp(8);
+        LinearLayout.LayoutParams iconLp=new LinearLayout.LayoutParams(dp(touchMobile?19:16),dp(touchMobile?19:16));
+        iconLp.rightMargin=dp(touchMobile?10:8);
         searchWell.addView(searchIcon,iconLp);
         EditText searchInput=new EditText(host);searchInput.setId(View.generateViewId());searchInput.setSingleLine(true);
-        searchInput.setText(query);searchInput.setTextColor(0xFFF5FAFF);searchInput.setHintTextColor(0xFF8EAAC0);
-        searchInput.setTextSize(14);searchInput.setHint("Find a game by title");searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        searchInput.setText(query);searchInput.setTextColor(touchMobile?Color.WHITE:0xFFF5FAFF);
+        searchInput.setHintTextColor(touchMobile?0xFFC0B9C0:0xFF8EAAC0);
+        searchInput.setTextSize(touchMobile?14.5f:14f);searchInput.setHint(touchMobile?"Search...":"Find a game by title");
+        searchInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         searchInput.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});
         searchInput.setPadding(0,0,dp(6),0);searchInput.setMinHeight(searchRowH);
         searchInput.setBackground(null);
@@ -1002,12 +1031,30 @@ final class RetroStationUI {
         searchHintChip.setBackground(surface(0xD80E1826,0xD80A121E,(activeThemeAccent&0x00FFFFFF)|0x66000000,5));
         searchHintChip.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         if(!touchMobile)searchWell.addView(searchHintChip,new LinearLayout.LayoutParams(-2,-2));
+        if(touchMobile){
+            View filterBtn=new View(host);
+            filterBtn.setBackground(curvyFilterBg);
+            filterBtn.setClickable(true);
+            filterBtn.setFocusable(true);
+            filterBtn.setContentDescription("Filter console. Current: "+dropdownLabels.get(selectedFilterIdx));
+            filterBtn.setOnClickListener(v->showRetroDropdown(filterBtn,dropdownLabels,selectedFilterIdx,pick->{
+                filter=filterValues.get(pick);
+                showGames(all,true);
+            }));
+            curvyFilterBg.attachTo(filterBtn);
+            curvyFilterBg.setActive(searchExpanded);
+            LinearLayout.LayoutParams fbLp=new LinearLayout.LayoutParams(dp(36),dp(38));
+            fbLp.leftMargin=dp(6);
+            searchWell.addView(filterBtn,fbLp);
+        }
         final android.graphics.drawable.Drawable wellNormal=searchWell.getBackground();
         final android.graphics.drawable.Drawable wellFocused=latticeSearchWellDrawable(dp(10),uiDensity,true);
         final android.graphics.drawable.Drawable iconNormal=searchIcon.getDrawable();
         final android.graphics.drawable.Drawable iconFocused=latticeMagnifierDrawable(uiDensity,activeThemeAccent);
         searchInput.setOnFocusChangeListener((v,focused)->{
-            if(!touchMobile){
+            if(touchMobile){
+                if(curvyWell!=null)curvyWell.setFocused(focused);
+            }else{
                 searchWell.setBackground(focused?wellFocused:wellNormal);
                 searchIcon.setImageDrawable(focused?iconFocused:iconNormal);
                 searchHintChip.setTextColor(focused?activeThemeAccent:0xFF9AC5DC);
@@ -1034,7 +1081,7 @@ final class RetroStationUI {
         LinearLayout.LayoutParams searchLp=touchMobile&&!searchExpanded
                 ?new LinearLayout.LayoutParams(pillMinH,pillMinH)
                 :new LinearLayout.LayoutParams(-2,-2);
-        searchLp.rightMargin=dp(touchMobile?8:6);
+        searchLp.rightMargin=dp(portraitMobile?6:(touchMobile?8:6));
         if(touchMobile){
             themedButtons.remove(searchAction);
             searchAction.setBackground(mobileMattePillBackground(false));
@@ -1093,7 +1140,7 @@ final class RetroStationUI {
             topSettings.setTextColor(0xFFE4E4E7);
             topSettings.setSingleLine(true);topSettings.setTextSize(11.5f);
             topSettings.setMinHeight(pillMinH);topSettings.setPadding(pillPadH,dp(4),pillPadH,dp(4));
-            LinearLayout.LayoutParams tsLp=new LinearLayout.LayoutParams(-2,-2);tsLp.leftMargin=dp(8);
+            LinearLayout.LayoutParams tsLp=new LinearLayout.LayoutParams(-2,-2);tsLp.leftMargin=dp(portraitMobile?6:8);
             topActions.addView(topSettings,tsLp);
 
             TextView topClose=libraryButton("×",view->dismiss());
@@ -1105,11 +1152,18 @@ final class RetroStationUI {
             topClose.setMinHeight(pillMinH);topClose.setMinWidth(pillMinH);
             topClose.setPadding(0,0,0,dp(1));
             topClose.setContentDescription("Close library");
-            LinearLayout.LayoutParams tcLp=new LinearLayout.LayoutParams(pillMinH,pillMinH);tcLp.leftMargin=dp(8);
+            LinearLayout.LayoutParams tcLp=new LinearLayout.LayoutParams(pillMinH,pillMinH);tcLp.leftMargin=dp(portraitMobile?6:8);
             topActions.addView(topClose,tcLp);
         }
         top.addView(topActions);
-        if(touchMobile){
+        if(portraitMobile){
+            arcade.addView(top,new LinearLayout.LayoutParams(-1,-2));
+            HorizontalScrollView row2Scroller=new HorizontalScrollView(host);
+            row2Scroller.setHorizontalScrollBarEnabled(false);
+            row2Scroller.setFillViewport(true);
+            row2Scroller.addView(topRow2,new HorizontalScrollView.LayoutParams(-1,-2));
+            arcade.addView(row2Scroller,new LinearLayout.LayoutParams(-1,-2));
+        }else if(touchMobile){
             HorizontalScrollView topScroller=new HorizontalScrollView(host);
             topScroller.setHorizontalScrollBarEnabled(false);
             topScroller.setFillViewport(true);
@@ -1252,16 +1306,19 @@ final class RetroStationUI {
                 android.graphics.drawable.GradientDrawable matteCard=new android.graphics.drawable.GradientDrawable();
                 matteCard.setColor(0xFF151518);
                 matteCard.setCornerRadius(dp(14));
-                matteCard.setStroke(Math.max(1,dp(1)),0x1AFFFFFF);
+                matteCard.setStroke(Math.max(1,dp(1)),(THEME_ACCENTS[themeIdx]&0x00FFFFFF)|0x4D000000);
                 detailSurface.setBackground(matteCard);
             }else{
                 detailSurface.setBackground(retroDetailSurface());
             }
             LinearLayout detail=new LinearLayout(host);
-            detail.setOrientation(LinearLayout.HORIZONTAL);
-            detail.setGravity(Gravity.CENTER_VERTICAL);
-            detail.setPadding(dp(touchMobile?14:12),dp(compact?8:10),dp(touchMobile?14:12),dp(compact?8:10));
-            detailSurface.addView(detail,new FrameLayout.LayoutParams(-1,-1));
+            detail.setOrientation(portraitMobile?LinearLayout.VERTICAL:LinearLayout.HORIZONTAL);
+            detail.setGravity(portraitMobile?Gravity.NO_GRAVITY:Gravity.CENTER_VERTICAL);
+            detail.setPadding(dp(portraitMobile?12:(touchMobile?14:12)),dp(compact?8:10),dp(portraitMobile?12:(touchMobile?14:12)),dp(compact?8:10));
+            detailSurface.addView(detail,new FrameLayout.LayoutParams(-1,portraitMobile?-2:-1));
+
+            LinearLayout heroTop=portraitMobile?new LinearLayout(host):detail;
+            if(portraitMobile){heroTop.setOrientation(LinearLayout.HORIZONTAL);heroTop.setGravity(Gravity.CENTER_VERTICAL);}
 
             FrameLayout coverFrame=new FrameLayout(host);
             selectedCoverFrame=coverFrame;
@@ -1286,9 +1343,9 @@ final class RetroStationUI {
                 });
             }
             LinearLayout.LayoutParams coverLp=new LinearLayout.LayoutParams(
-                    dp(touchMobile?(shortPhone?50:57):(compact?66:78)),
-                    dp(touchMobile?(shortPhone?66:76):(compact?90:106)));
-            coverLp.rightMargin=dp(14);
+                    dp(portraitMobile?52:(touchMobile?(shortPhone?50:57):(compact?66:78))),
+                    dp(portraitMobile?70:(touchMobile?(shortPhone?66:76):(compact?90:106))));
+            coverLp.rightMargin=dp(portraitMobile?12:14);
             selectedCover=new ImageView(host);
             selectedCover.setScaleType(touchMobile?ImageView.ScaleType.CENTER_CROP:ImageView.ScaleType.FIT_CENTER);
             if(!touchMobile)selectedCover.setBackground(surface(0xFF0E1624,0xFF0A101B,0x28FFFFFF,9));
@@ -1305,21 +1362,22 @@ final class RetroStationUI {
             coverFrame.setClickable(true);
             coverFrame.setFocusable(false);
             coverFrame.setOnClickListener(v->flipSelectedCover());
-            detail.addView(coverFrame,coverLp);
+            heroTop.addView(coverFrame,coverLp);
 
             LinearLayout copy=new LinearLayout(host);copy.setOrientation(LinearLayout.VERTICAL);
             copy.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams copyLp=new LinearLayout.LayoutParams(0,-2,1);
-            copyLp.rightMargin=dp(14);
-            detail.addView(copy,copyLp);
+            copyLp.rightMargin=portraitMobile?0:dp(14);
+            heroTop.addView(copy,copyLp);
             LinearLayout badgeRow=new LinearLayout(host);badgeRow.setGravity(Gravity.CENTER_VERTICAL);
-            TextView systemBadge=arcadeText("",9,touchMobile?0xFFD4D4DC:THEME_ACCENTS[themeIdx]);
+            TextView systemBadge=arcadeText("",9,THEME_ACCENTS[themeIdx]);
             systemBadge.setTypeface(CartridgeCover.TITLE_TYPEFACE);systemBadge.setIncludeFontPadding(false);
             systemBadge.setSingleLine(true);systemBadge.setGravity(Gravity.CENTER);
             if(touchMobile){
                 systemBadge.setPadding(dp(8),dp(3),dp(8),dp(3));
                 android.graphics.drawable.GradientDrawable mb=new android.graphics.drawable.GradientDrawable();
-                mb.setColor(0xFF23232A);
+                mb.setColor((THEME_ACCENTS[themeIdx]&0x00FFFFFF)|0x24000000);
+                mb.setStroke(Math.max(1,dp(1)),(THEME_ACCENTS[themeIdx]&0x00FFFFFF)|0x66000000);
                 mb.setCornerRadius(dp(6));
                 systemBadge.setBackground(mb);
             }else{
@@ -1352,12 +1410,15 @@ final class RetroStationUI {
             badgeRow.addView(detailMeta,metaLp);
             LinearLayout.LayoutParams badgeRowLp=new LinearLayout.LayoutParams(-1,-2);badgeRowLp.bottomMargin=dp(4);
             copy.addView(badgeRow,badgeRowLp);
-            TextView detailTitle=arcadeText("",touchMobile?17:(compact?15:18),touchMobile?0xFFF5F5F7:0xFFF7FBFF);
+            TextView detailTitle=arcadeText("",portraitMobile?16:(touchMobile?17:(compact?15:18)),touchMobile?0xFFF5F5F7:0xFFF7FBFF);
             detailTitle.setTypeface(CartridgeCover.TITLE_TYPEFACE);
             if(touchMobile)detailTitle.setLetterSpacing(-0.02f);
             else applyRetroNeonText(detailTitle);
-            detailTitle.setSingleLine(true);detailTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            if(portraitMobile){detailTitle.setSingleLine(false);detailTitle.setMaxLines(2);}
+            else detailTitle.setSingleLine(true);
+            detailTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             copy.addView(detailTitle,new LinearLayout.LayoutParams(-1,-2));
+            if(portraitMobile)detail.addView(heroTop,new LinearLayout.LayoutParams(-1,-2));
 
             LinearLayout actions=new LinearLayout(host);actions.setGravity(Gravity.CENTER_VERTICAL);
             TextView playAction=libraryButton("Play",view->{RetroLibrary.Game selected=selectedGame;if(selected!=null)play(selected,selectedResumeSlot);});
@@ -1390,36 +1451,59 @@ final class RetroStationUI {
             for(int i=0;i<detailButtons.length;i++){
                 TextView button=detailButtons[i];button.setMaxLines(1);
                 button.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                if(i==0){
-                    button.setTextSize(touchMobile?13.5f:12.5f);
-                    button.setMinHeight(dp(touchMobile?44:42));
-                    button.setMinWidth(dp(touchMobile?102:116));
-                    button.setPadding(dp(touchMobile?22:18),dp(touchMobile?0:4),dp(touchMobile?22:18),dp(touchMobile?3:8));
-                }else{
-                    if(touchMobile){
+                if(portraitMobile){
+                    button.setMinimumWidth(0);button.setMinWidth(0);
+                    if(i==0){
+                        button.setTextSize(13f);
+                        button.setMinHeight(dp(40));
+                        button.setPadding(dp(10),dp(0),dp(10),dp(2));
+                    }else{
                         themedButtons.remove(button);
                         button.setBackground(mobileMattePillBackground(false));
                         button.setTextColor(0xFFE8E8EE);
+                        button.setTextSize(11.5f);
+                        button.setMinHeight(dp(38));
+                        button.setPadding(dp(6),dp(4),dp(6),dp(4));
                     }
-                    button.setTextSize(touchMobile?12f:11.5f);
-                    button.setMinHeight(dp(touchMobile?40:pillMinH));
-                    button.setPadding(dp(touchMobile?15:pillPadH),dp(4),dp(touchMobile?15:pillPadH),dp(4));
+                    LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(0,-2,i==0?1.35f:1f);
+                    if(i>0)actionLp.leftMargin=dp(6);
+                    actions.addView(button,actionLp);
+                }else{
+                    if(i==0){
+                        button.setTextSize(touchMobile?13.5f:12.5f);
+                        button.setMinHeight(dp(touchMobile?44:42));
+                        button.setMinWidth(dp(touchMobile?102:116));
+                        button.setPadding(dp(touchMobile?22:18),dp(touchMobile?0:4),dp(touchMobile?22:18),dp(touchMobile?3:8));
+                    }else{
+                        if(touchMobile){
+                            themedButtons.remove(button);
+                            button.setBackground(mobileMattePillBackground(false));
+                            button.setTextColor(0xFFE8E8EE);
+                        }
+                        button.setTextSize(touchMobile?12f:11.5f);
+                        button.setMinHeight(dp(touchMobile?40:pillMinH));
+                        button.setPadding(dp(touchMobile?15:pillPadH),dp(4),dp(touchMobile?15:pillPadH),dp(4));
+                    }
+                    LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(-2,-2);
+                    if(i>0)actionLp.leftMargin=dp(touchMobile?10:6);
+                    actions.addView(button,actionLp);
                 }
-                LinearLayout.LayoutParams actionLp=new LinearLayout.LayoutParams(-2,-2);
-                if(i>0)actionLp.leftMargin=dp(touchMobile?10:6);
-                actions.addView(button,actionLp);
             }
-            detail.addView(actions,new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams actionsLp=portraitMobile
+                    ?new LinearLayout.LayoutParams(-1,-2)
+                    :new LinearLayout.LayoutParams(-2,-2);
+            if(portraitMobile)actionsLp.topMargin=dp(10);
+            detail.addView(actions,actionsLp);
 
             int cardW=dp(touchMobile?(shortPhone?110:128):(compact?104:124));
             int cardH=dp(touchMobile?(shortPhone?158:188):(compact?128:146));
             int cardSpacing=dp(touchMobile?14:(compact?10:12));
             RetroShelfView shelf=new RetroShelfView(host,cardW,cardH,cardSpacing,new GameShelfAdapter(games,compact,touchMobile,shortPhone));
             shelf.setId(View.generateViewId());
-            body.setClipChildren(false);
+            body.setClipChildren(!touchMobile);
             gameList=shelf;
 
-            LinearLayout.LayoutParams shelfLp=touchMobile
+            LinearLayout.LayoutParams shelfLp=touchMobile&&(gridMode||!portraitMobile)
                     ?new LinearLayout.LayoutParams(-1,0,1f)
                     :new LinearLayout.LayoutParams(-1,shelfHeight);
             shelfLp.topMargin=dp(touchMobile?4:(compact?6:10));
@@ -1427,10 +1511,10 @@ final class RetroStationUI {
                 android.widget.GridView grid=new android.widget.GridView(host);
                 boolean isPortrait=host.getResources().getDisplayMetrics().heightPixels>host.getResources().getDisplayMetrics().widthPixels;
                 grid.setNumColumns(isPortrait?3:(shortPhone?4:5));
-                grid.setHorizontalSpacing(cardSpacing);
+                grid.setHorizontalSpacing(isPortrait?dp(10):cardSpacing);
                 grid.setVerticalSpacing(dp(12));
                 grid.setStretchMode(android.widget.GridView.STRETCH_COLUMN_WIDTH);
-                grid.setColumnWidth(dp(shortPhone?104:116));
+                grid.setColumnWidth(dp(isPortrait?92:(shortPhone?104:116)));
                 grid.setVerticalScrollBarEnabled(false);
                 grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
                 final GameShelfAdapter gridAdapter=new GameShelfAdapter(games,compact,touchMobile,shortPhone);
@@ -1599,9 +1683,14 @@ final class RetroStationUI {
             }
         };
         searchAction.setOnClickListener(view->{
-            if(searchExpanded){query=searchInput.getText().toString().trim();focusSearchOnShow=true;searchExpanded=false;showGames(all,true);}
-            else{
+            if(searchExpanded){
+                if(curvyWell!=null)curvyWell.setActive(false);
+                if(curvyFilterBg!=null)curvyFilterBg.setActive(false);
+                query=searchInput.getText().toString().trim();focusSearchOnShow=true;searchExpanded=false;showGames(all,true);
+            }else{
                 searchExpanded=true;searchRow.setVisibility(View.VISIBLE);
+                if(curvyWell!=null)curvyWell.setActive(true);
+                if(curvyFilterBg!=null)curvyFilterBg.setActive(true);
                 TextView btn=(TextView)view;
                 if(touchMobile){
                     ViewGroup.LayoutParams lp=btn.getLayoutParams();
@@ -1619,7 +1708,7 @@ final class RetroStationUI {
         });
         if(searchExpanded)wireSearchLinks.run();
 
-        AlertDialog value=new AlertDialog.Builder(host,android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog value=new AlertDialog.Builder(host,touchMobile?android.R.style.Theme_Material_NoActionBar_Fullscreen:android.R.style.Theme_Material_Dialog_Alert)
                 .setView(dialogRoot).create();
         int screenW=rawScreenW;
         int targetWidth=touchMobile?WindowManager.LayoutParams.MATCH_PARENT:Math.min(dp(740),Math.round(screenW*0.76f));
@@ -1635,17 +1724,31 @@ final class RetroStationUI {
                 if(touchMobile){
                     w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                     w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                    if(Build.VERSION.SDK_INT>=28){
+                    w.setStatusBarColor(Color.TRANSPARENT);
+                    w.setNavigationBarColor(Color.TRANSPARENT);
+                    if(Build.VERSION.SDK_INT>=30){
                         WindowManager.LayoutParams lp=w.getAttributes();
-                        lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                        lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
                         w.setAttributes(lp);
+                        w.setDecorFitsSystemWindows(false);
+                        android.view.WindowInsetsController ctrl=w.getInsetsController();
+                        if(ctrl!=null){
+                            ctrl.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                            ctrl.hide(android.view.WindowInsets.Type.statusBars()|android.view.WindowInsets.Type.navigationBars());
+                        }
+                    }else{
+                        if(Build.VERSION.SDK_INT>=28){
+                            WindowManager.LayoutParams lp=w.getAttributes();
+                            lp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                            w.setAttributes(lp);
+                        }
+                        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                |View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                                |View.SYSTEM_UI_FLAG_FULLSCREEN
+                                |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
                     }
-                    w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                            |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                            |View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                            |View.SYSTEM_UI_FLAG_FULLSCREEN
-                            |View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                            |View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
                 }else{
                     w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                     WindowManager.LayoutParams lp=w.getAttributes();
@@ -1667,7 +1770,14 @@ final class RetroStationUI {
             if(touchMobile){
                 preWin.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
                 preWin.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                if(Build.VERSION.SDK_INT>=28){
+                preWin.setStatusBarColor(Color.TRANSPARENT);
+                preWin.setNavigationBarColor(Color.TRANSPARENT);
+                if(Build.VERSION.SDK_INT>=30){
+                    WindowManager.LayoutParams preLp=preWin.getAttributes();
+                    preLp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                    preWin.setAttributes(preLp);
+                    preWin.setDecorFitsSystemWindows(false);
+                }else if(Build.VERSION.SDK_INT>=28){
                     WindowManager.LayoutParams preLp=preWin.getAttributes();
                     preLp.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                     preWin.setAttributes(preLp);
@@ -1716,6 +1826,22 @@ final class RetroStationUI {
         DetoxPointerFocus.install(button);
         themedButtons.add(button);
         return button;
+    }
+
+    private android.graphics.drawable.Drawable mobileTintedPillBackground(int accent){
+        android.graphics.drawable.StateListDrawable state=new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.GradientDrawable pressed=new android.graphics.drawable.GradientDrawable();
+        pressed.setCornerRadius(dp(999));
+        pressed.setColor(0xFF2D2D35);
+        pressed.setStroke(Math.max(1,dp(1)),(accent&0x00FFFFFF)|0x99000000);
+        android.graphics.drawable.GradientDrawable idle=new android.graphics.drawable.GradientDrawable();
+        idle.setCornerRadius(dp(999));
+        idle.setColor(0xFF1A1A20);
+        idle.setStroke(Math.max(1,dp(1)),(accent&0x00FFFFFF)|0x55000000);
+        state.addState(new int[]{android.R.attr.state_pressed},pressed);
+        state.addState(new int[]{android.R.attr.state_focused},pressed);
+        state.addState(new int[0],idle);
+        return state;
     }
 
     private android.graphics.drawable.Drawable mobileMattePillBackground(boolean primary){
@@ -1919,8 +2045,12 @@ final class RetroStationUI {
         if(game==null)return;
         focusId=game.id;selectedGame=game;selectedResumeSlot=-1;
         if(silkWaveView!=null){
-            Integer artTone=artAccents.get(game.id);
-            silkWaveView.setAccentColor(artTone!=null?artTone:fallbackArtworkAccent(game.platform));
+            if(autoTheme()){
+                Integer artTone=artAccents.get(game.id);
+                silkWaveView.setAccentColor(artTone!=null?artTone:fallbackArtworkAccent(game.platform));
+            }else{
+                silkWaveView.setAccentColor(THEME_ACCENTS[manualTheme()]);
+            }
         }
         if(selectedSystemBadge!=null)selectedSystemBadge.setText(systemBadgeText(game.platform));
         if(selectedFavBadge!=null)selectedFavBadge.setVisibility(game.favorite?View.VISIBLE:View.GONE);
@@ -2199,10 +2329,35 @@ final class RetroStationUI {
     }
 
     private void syncLiveThemeSurface(boolean force){
-        if(isTouchMobile())return;
         int t=retroTheme();
         if(!force&&t==lastSyncedTheme)return;
         lastSyncedTheme=t;
+        int themeAccent=THEME_ACCENTS[t];
+        if(isTouchMobile()){
+            if(silkWaveView!=null){
+                if(autoTheme()&&selectedGame!=null){
+                    Integer artTone=artAccents.get(selectedGame.id);
+                    silkWaveView.setAccentColor(artTone!=null?artTone:fallbackArtworkAccent(selectedGame.platform));
+                }else{
+                    silkWaveView.setAccentColor(themeAccent);
+                }
+                silkWaveView.setPaused(!isBackdropEnabled());
+            }
+            if(selectedSystemBadge!=null){
+                selectedSystemBadge.setTextColor(themeAccent);
+                android.graphics.drawable.GradientDrawable mb=new android.graphics.drawable.GradientDrawable();
+                mb.setColor((themeAccent&0x00FFFFFF)|0x24000000);
+                mb.setStroke(Math.max(1,dp(1)),(themeAccent&0x00FFFFFF)|0x66000000);
+                mb.setCornerRadius(dp(6));
+                selectedSystemBadge.setBackground(mb);
+            }
+            if(activeSystemButton!=null){
+                activeSystemButton.setBackground(mobileTintedPillBackground(themeAccent));
+            }
+            applyDetailSurfaceColors(t);
+            changed.run();
+            return;
+        }
         if(terrainView!=null)terrainView.setTheme(t);
         if(selectedSystemBadge!=null){
             selectedSystemBadge.setTextColor(THEME_ACCENTS[t]);
@@ -2258,12 +2413,12 @@ final class RetroStationUI {
     }
 
     private void applyDetailSurfaceColors(int themeIndex){
-        if(isTouchMobile()||selectedDetailSurface==null)return;
-        int stroke=(THEME_FOCUS_STROKES[themeIndex]&0x00FFFFFF)|0x99000000;
+        if(selectedDetailSurface==null)return;
+        int stroke=(THEME_FOCUS_STROKES[themeIndex]&0x00FFFFFF)|(isTouchMobile()?0x4D000000:0x99000000);
         android.graphics.drawable.Drawable bg=selectedDetailSurface.getBackground();
         if(bg instanceof android.graphics.drawable.GradientDrawable){
-            ((android.graphics.drawable.GradientDrawable)bg).setStroke(dp(1),stroke);
-        }else{
+            ((android.graphics.drawable.GradientDrawable)bg).setStroke(Math.max(1,dp(1)),stroke);
+        }else if(!isTouchMobile()){
             selectedDetailSurface.setBackground(retroDetailSurface());
         }
     }
@@ -2280,7 +2435,11 @@ final class RetroStationUI {
     }
 
     private void applySelectedArtworkTone(RetroLibrary.Game game,int accent){
-        if(isTouchMobile()||game==null||selectedGame==null||selectedDetailSurface==null||!game.id.equals(selectedGame.id))return;
+        if(game==null||selectedGame==null||selectedDetailSurface==null||!game.id.equals(selectedGame.id))return;
+        if(isTouchMobile()){
+            if(autoTheme()&&silkWaveView!=null)silkWaveView.setAccentColor(accent);
+            return;
+        }
         if(artworkTonePending!=null){ui.removeCallbacks(artworkTonePending);artworkTonePending=null;}
         Runnable applyTone=()->{
             artworkTonePending=null;
@@ -3531,9 +3690,19 @@ final class RetroStationUI {
                 if(mobile){
                     card.setPadding(dp(2),dp(4),dp(2),dp(2));
                     card.setBackgroundColor(Color.TRANSPARENT);
+                    boolean isGridItem=parent instanceof android.widget.AbsListView;
+                    boolean isPortraitWin=host.getResources().getDisplayMetrics().heightPixels>host.getResources().getDisplayMetrics().widthPixels;
+                    int aW=dp(shortPhone?98:116);
+                    int aH=dp(shortPhone?131:155);
+                    if(isGridItem&&isPortraitWin){
+                        int cols=3;
+                        int maxCell=Math.max(dp(80),(host.getResources().getDisplayMetrics().widthPixels-dp(28)-dp(10)*(cols-1))/cols-dp(6));
+                        aW=Math.min(dp(116),maxCell);
+                        aH=Math.round(aW*1.33f);
+                    }
                     int cW=dp(shortPhone?110:128);
-                    int cH=dp(shortPhone?158:188);
-                    card.setLayoutParams(parent instanceof android.widget.AbsListView
+                    int cH=isGridItem&&isPortraitWin?(aH+dp(32)):dp(shortPhone?158:188);
+                    card.setLayoutParams(isGridItem
                             ?new android.widget.AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,cH)
                             :new ViewGroup.LayoutParams(cW,cH));
                     FrameLayout artFrame=new FrameLayout(host);
@@ -3562,8 +3731,6 @@ final class RetroStationUI {
                     star.setVisibility(View.GONE);
                     FrameLayout.LayoutParams starLp=new FrameLayout.LayoutParams(-2,dp(16),Gravity.TOP|Gravity.RIGHT);
                     starLp.setMargins(0,dp(6),dp(6),0);artFrame.addView(star,starLp);
-                    int aW=dp(shortPhone?98:116);
-                    int aH=dp(shortPhone?131:155);
                     LinearLayout.LayoutParams coverLpOuter=new LinearLayout.LayoutParams(aW,aH);
                     coverLpOuter.gravity=Gravity.CENTER_HORIZONTAL;card.addView(artFrame,coverLpOuter);
                     TextView title=arcadeText("",12,0xFFF5F5F7);

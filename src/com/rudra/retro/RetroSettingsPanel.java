@@ -30,6 +30,8 @@ final class RetroSettingsPanel {
         String[] themeNames();
         int[] themeAccents();
         void onThemeChanged(int index);
+        void onBackdropMoodChanged(boolean daylight);
+        void onBackdropEnabledChanged(boolean enabled);
         void openLibrary();
         void openFolders();
         void refreshLibrary();
@@ -151,8 +153,14 @@ final class RetroSettingsPanel {
         dismiss();
         if (activity.isFinishing() || activity.isDestroyed()) return;
 
+        final boolean touchMobile = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        final int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+        final int screenH = activity.getResources().getDisplayMetrics().heightPixels;
+        final boolean portraitMobile = touchMobile && screenH > screenW;
+
         int accent = currentAccent();
         FrameLayout shell = new FrameLayout(activity);
+        if (touchMobile) shell.setBackgroundColor(0xFF0D0D0F);
         shell.setClipChildren(true);
         shell.setClipToPadding(false);
 
@@ -162,8 +170,23 @@ final class RetroSettingsPanel {
 
         LinearLayout container = new LinearLayout(activity);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(20), dp(16), dp(20), dp(16));
+        final int basePadH = dp(portraitMobile ? 14 : 20);
+        final int basePadV = dp(portraitMobile ? 12 : 16);
+        container.setPadding(basePadH, basePadV, basePadH, basePadV);
         shell.addView(container, new FrameLayout.LayoutParams(-1, -1));
+        if (touchMobile) {
+            shell.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (android.os.Build.VERSION.SDK_INT >= 28 && insets != null) {
+                    android.view.DisplayCutout c = insets.getDisplayCutout();
+                    int l = c != null ? c.getSafeInsetLeft() : 0;
+                    int t = c != null ? c.getSafeInsetTop() : 0;
+                    int r = c != null ? c.getSafeInsetRight() : 0;
+                    int b = c != null ? c.getSafeInsetBottom() : 0;
+                    container.setPadding(basePadH + l, basePadV + t, basePadH + r, basePadV + b);
+                }
+                return insets;
+            });
+        }
 
         // Top header
         LinearLayout header = new LinearLayout(activity);
@@ -210,22 +233,31 @@ final class RetroSettingsPanel {
         ruleLp.bottomMargin = dp(12);
         container.addView(topRule, ruleLp);
 
-        // Two-pane body
+        // Two-pane body (TV / landscape) or top tab strip + full-width list (portrait phone)
         LinearLayout body = new LinearLayout(activity);
-        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.setOrientation(portraitMobile ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         container.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
 
         LinearLayout navRail = new LinearLayout(activity);
-        navRail.setOrientation(LinearLayout.VERTICAL);
-        navRail.setPadding(dp(8), dp(8), dp(8), dp(8));
+        navRail.setOrientation(portraitMobile ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        navRail.setPadding(dp(portraitMobile ? 6 : 8), dp(portraitMobile ? 6 : 8), dp(portraitMobile ? 6 : 8), dp(portraitMobile ? 6 : 8));
         GradientDrawable railBg = new GradientDrawable();
         railBg.setCornerRadius(dp(14));
         railBg.setColor(0x260A1420);
         railBg.setStroke(Math.max(1, dp(1)), 0x1EFFFFFF);
         navRail.setBackground(railBg);
-        LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(206), -1);
-        railLp.rightMargin = dp(14);
-        body.addView(navRail, railLp);
+        if (portraitMobile) {
+            android.widget.HorizontalScrollView railScroll = new android.widget.HorizontalScrollView(activity);
+            railScroll.setHorizontalScrollBarEnabled(false);
+            railScroll.addView(navRail, new android.widget.HorizontalScrollView.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(-1, -2);
+            rsLp.bottomMargin = dp(10);
+            body.addView(railScroll, rsLp);
+        } else {
+            LinearLayout.LayoutParams railLp = new LinearLayout.LayoutParams(dp(206), -1);
+            railLp.rightMargin = dp(14);
+            body.addView(navRail, railLp);
+        }
 
         tabButtons.clear();
         for (int i = 0; i < TAB_TITLES.length; i++) {
@@ -234,8 +266,8 @@ final class RetroSettingsPanel {
             tab.setId(View.generateViewId());
             tab.setText(TAB_TITLES[i]);
             tab.setIncludeFontPadding(false);
-            MenuTypography.set(tab, false, 13 * activity.getResources().getDisplayMetrics().scaledDensity);
-            tab.setPadding(dp(12), dp(11), dp(12), dp(11));
+            MenuTypography.set(tab, false, (portraitMobile ? 12 : 13) * activity.getResources().getDisplayMetrics().scaledDensity);
+            tab.setPadding(dp(portraitMobile ? 12 : 12), dp(portraitMobile ? 8 : 11), dp(portraitMobile ? 12 : 12), dp(portraitMobile ? 8 : 11));
             tab.setSingleLine(true);
             tab.setEllipsize(TextUtils.TruncateAt.END);
             tab.setFocusable(true);
@@ -269,8 +301,13 @@ final class RetroSettingsPanel {
                 return false;
             });
             DetoxPointerFocus.install(tab);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(-1, -2);
-            if (i > 0) tlp.topMargin = dp(4);
+            LinearLayout.LayoutParams tlp = portraitMobile
+                    ? new LinearLayout.LayoutParams(-2, -2)
+                    : new LinearLayout.LayoutParams(-1, -2);
+            if (i > 0) {
+                if (portraitMobile) tlp.leftMargin = dp(6);
+                else tlp.topMargin = dp(4);
+            }
             navRail.addView(tab, tlp);
             tabButtons.add(tab);
         }
@@ -289,14 +326,18 @@ final class RetroSettingsPanel {
         rightList.setOrientation(LinearLayout.VERTICAL);
         rightList.setPadding(dp(2), dp(2), dp(4), dp(8));
         rightScroll.addView(rightList, new FrameLayout.LayoutParams(-1, -2));
-        body.addView(rightScroll, new LinearLayout.LayoutParams(0, -1, 1));
+        body.addView(rightScroll, portraitMobile
+                ? new LinearLayout.LayoutParams(-1, 0, 1)
+                : new LinearLayout.LayoutParams(0, -1, 1));
 
-        AlertDialog created = new AlertDialog.Builder(activity, android.R.style.Theme_Material_Dialog_Alert)
+        AlertDialog created = new AlertDialog.Builder(
+                activity,
+                touchMobile ? android.R.style.Theme_Material_NoActionBar_Fullscreen : android.R.style.Theme_Material_Dialog_Alert)
                 .setView(shell).create();
-        DetoxDialogStyle.prepareEntrance(created);
+        if (!touchMobile) DetoxDialogStyle.prepareEntrance(created);
         created.setOnShowListener(ignored -> {
             styleAndPosition(created);
-            DetoxDialogStyle.animateEntrance(created);
+            if (!touchMobile) DetoxDialogStyle.animateEntrance(created);
         });
         SettingsNavigationPolicy.BackGate gate = new SettingsNavigationPolicy.BackGate();
         created.setOnKeyListener((d, key, event) -> {
@@ -334,8 +375,12 @@ final class RetroSettingsPanel {
         dialog = created;
         Window pre = created.getWindow();
         if (pre != null) {
-            pre.setGravity(Gravity.CENTER);
-            pre.setLayout(modalWidth(), modalHeight());
+            if (touchMobile) {
+                pre.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT);
+            } else {
+                pre.setGravity(Gravity.CENTER);
+                pre.setLayout(modalWidth(), modalHeight());
+            }
         }
         refreshTabs();
         rebuildRightPane(false);
@@ -452,18 +497,25 @@ final class RetroSettingsPanel {
                     rebuildRightPane(false);
                 });
 
+        boolean isMobileDevice = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         boolean backdropOn = retroPrefs.getBoolean("terrainBackdropEnabled", true);
         addSettingRow(
-                "Animated wireframe backdrop",
+                isMobileDevice ? "Animated silk backdrop" : "Animated wireframe backdrop",
                 backdropOn ? "On" : "Off",
-                "Renders the parallax retro terrain behind the game shelf.",
+                isMobileDevice
+                        ? "Animates the flowing silk waves behind the title screen and game shelf."
+                        : "Renders the parallax retro terrain behind the game shelf.",
                 true,
                 () -> {
                     boolean next = !retroPrefs.getBoolean("terrainBackdropEnabled", true);
                     retroPrefs.edit().putBoolean("terrainBackdropEnabled", next).apply();
+                    host.onBackdropEnabledChanged(next);
                     Toast.makeText(activity, "Animated backdrop " + (next ? "on" : "off"), Toast.LENGTH_SHORT).show();
                     rebuildRightPane(false);
                 });
+
+        boolean daylightOn = retroPrefs.getBoolean("retroDaylightBackdrop", false);
+        addDayNightRow(daylightOn);
 
         boolean autoOn = host.autoTheme();
         addSettingRow(
@@ -1037,6 +1089,53 @@ final class RetroSettingsPanel {
         rightList.addView(card, clp);
     }
 
+    private void addDayNightRow(boolean initialDaylight) {
+        boolean highContrast = configPrefs.getBoolean("highContrastFocus", false);
+        LinearLayout row = new LinearLayout(activity);
+        row.setId(View.generateViewId());
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(DetoxDialogStyle.menuRow(false, highContrast, dp(12)));
+
+        LinearLayout top = new LinearLayout(activity);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titleView = label("Sky mood (Night / Day)", 14, Color.WHITE, true);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
+
+        DayNightSwitchView toggle = new DayNightSwitchView(activity, !initialDaylight, motionAllowed());
+        toggle.setFocusable(false);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(dp(66), dp(29));
+        swLp.leftMargin = dp(10);
+        top.addView(toggle, swLp);
+        row.addView(top, new LinearLayout.LayoutParams(-1, -2));
+
+        TextView hintView = label(
+                initialDaylight ? "Daylight slate sky active · Tap to return to OLED Night" : "OLED Night active · Tap to switch to Daylight slate sky",
+                11, 0xB8CFE2F2, false);
+        hintView.setPadding(0, dp(3), 0, 0);
+        row.addView(hintView, new LinearLayout.LayoutParams(-1, -2));
+
+        toggle.setListener(isNight -> {
+            boolean daylight = !isNight;
+            retroPrefs.edit().putBoolean("retroDaylightBackdrop", daylight).apply();
+            hintView.setText(daylight
+                    ? "Daylight slate sky active · Tap to return to OLED Night"
+                    : "OLED Night active · Tap to switch to Daylight slate sky");
+            host.onBackdropMoodChanged(daylight);
+        });
+        row.setOnClickListener(v -> toggle.toggle());
+        row.setOnFocusChangeListener((v, focused) ->
+                row.setBackground(DetoxDialogStyle.menuRow(focused, highContrast, dp(12))));
+
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.bottomMargin = dp(7);
+        rightList.addView(row, rlp);
+    }
+
     private void addSettingRow(String title, String value, String hint, boolean accentValue, Runnable action) {
         addSettingRow(title, value, hint, accentValue, true, action);
     }
@@ -1238,9 +1337,39 @@ final class RetroSettingsPanel {
     }
 
     private void styleAndPosition(AlertDialog target) {
-        DetoxDialogStyle.apply(target, configPrefs.getBoolean("menuBlur", false), dp(1));
+        boolean touchMobile = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         Window window = target.getWindow();
         if (window == null) return;
+        if (touchMobile) {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(0xFF0D0D0F));
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                window.setAttributes(lp);
+                window.setDecorFitsSystemWindows(false);
+                android.view.WindowInsetsController ctrl = window.getInsetsController();
+                if (ctrl != null) {
+                    ctrl.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    ctrl.hide(android.view.WindowInsets.Type.statusBars() | android.view.WindowInsets.Type.navigationBars());
+                }
+            } else if (android.os.Build.VERSION.SDK_INT >= 28) {
+                android.view.WindowManager.LayoutParams lp = window.getAttributes();
+                lp.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                window.setAttributes(lp);
+            }
+            window.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT);
+            for (String name : new String[]{"parentPanel", "topPanel", "contentPanel", "customPanel", "custom", "buttonPanel"}) {
+                int id = target.getContext().getResources().getIdentifier(name, "id", "android");
+                View panel = id == 0 ? null : target.findViewById(id);
+                if (panel != null) { panel.setBackgroundColor(Color.TRANSPARENT); panel.setPadding(0, 0, 0, 0); }
+            }
+            return;
+        }
+        DetoxDialogStyle.apply(target, configPrefs.getBoolean("menuBlur", false), dp(1));
         window.setBackgroundDrawable(DetoxDialogStyle.menuSurface(dp(20), dp(1)));
         DetoxDialogStyle.attachTerrainBackdrop(window.getDecorView(), dp(20));
         window.setGravity(Gravity.CENTER);
@@ -1249,6 +1378,8 @@ final class RetroSettingsPanel {
 
     private int modalWidth() {
         int screenW = activity.getResources().getDisplayMetrics().widthPixels;
+        boolean touchMobile = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        if (touchMobile) return Math.max(dp(300), screenW - dp(24));
         return Math.min(dp(820), Math.max(dp(560), screenW - dp(40)));
     }
 

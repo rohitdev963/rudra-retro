@@ -18,11 +18,13 @@ import android.view.View;
  */
 final class XmbSilkWaveView extends View {
     private static final int BASE_COLOR = 0xFF0D0D0F;
+    private static final int DAY_BASE_COLOR = 0xFF213E5E;
     private static final int PEARL_COLOR = 0xFFF5F5F7;
     private static final int RIBBON_COUNT = 4;
     private static final int SEGMENTS = 24;
 
     private static final float[] BASE_Y = {0.42f, 0.54f, 0.67f, 0.79f};
+    private static final float[] BASE_Y_PORTRAIT = {0.26f, 0.42f, 0.60f, 0.78f};
     private static final float[] AMP_Y = {0.068f, 0.056f, 0.048f, 0.038f};
     private static final float[] FREQ_1 = {1.15f, 1.42f, 0.96f, 1.65f};
     private static final float[] FREQ_2 = {2.35f, 2.05f, 1.88f, 2.72f};
@@ -69,6 +71,9 @@ final class XmbSilkWaveView extends View {
     private boolean attached;
     private boolean windowVisible = true;
     private boolean paused;
+    private boolean daylightMode;
+    private float curDayMix;
+    private float tgtDayMix;
 
     XmbSilkWaveView(Context context, boolean motionAllowed) {
         super(context);
@@ -131,6 +136,13 @@ final class XmbSilkWaveView extends View {
             invalidate();
         } else if (isRunning()) {
             postInvalidateOnAnimation();
+        } else {
+            curR = tgtR;
+            curG = tgtG;
+            curB = tgtB;
+            lastBuiltColorKey = -1;
+            rebuildShadersIfNeeded();
+            invalidate();
         }
     }
 
@@ -139,6 +151,20 @@ final class XmbSilkWaveView extends View {
         if (!motionAllowed) {
             parallax = targetParallax;
             invalidate();
+        }
+    }
+
+    void setDaylightMode(boolean daylight) {
+        if (this.daylightMode == daylight) return;
+        this.daylightMode = daylight;
+        tgtDayMix = daylight ? 1f : 0f;
+        lastBuiltColorKey = -1;
+        if (!motionAllowed) {
+            curDayMix = tgtDayMix;
+            rebuildShadersIfNeeded();
+            invalidate();
+        } else {
+            postInvalidateOnAnimation();
         }
     }
 
@@ -192,7 +218,8 @@ final class XmbSilkWaveView extends View {
         int qr = (Math.round(curR) >> 1) << 1;
         int qg = (Math.round(curG) >> 1) << 1;
         int qb = (Math.round(curB) >> 1) << 1;
-        int key = (qr << 16) | (qg << 8) | qb;
+        int qd = Math.round(curDayMix * 16f);
+        int key = (qd << 24) | (qr << 16) | (qg << 8) | qb;
         if (key == lastBuiltColorKey) return;
         lastBuiltColorKey = key;
 
@@ -214,22 +241,25 @@ final class XmbSilkWaveView extends View {
                 Shader.TileMode.CLAMP));
 
         sheenPaint.setShader(new LinearGradient(
-                0f, 0f, 0f, viewH * 0.34f,
-                new int[]{withAlpha(PEARL_COLOR, 0x0C), 0x00000000},
+                0f, 0f, 0f, viewH * (0.34f + 0.14f * curDayMix),
+                new int[]{withAlpha(blendRgb(PEARL_COLOR, 0xFFCBE8FF, curDayMix), Math.round(0x0C + 0x20 * curDayMix)), 0x00000000},
                 null,
                 Shader.TileMode.CLAMP));
 
+        float[] baseArr = viewH > viewW ? BASE_Y_PORTRAIT : BASE_Y;
         for (int i = 0; i < RIBBON_COUNT; i++) {
-            int fillTint = blendRgb(PEARL_COLOR, accentRgb, FILL_ACCENT_MIX[i]);
-            int edgeTint = blendRgb(PEARL_COLOR, accentRgb, EDGE_ACCENT_MIX[i]);
-            float topY = viewH * Math.max(0f, BASE_Y[i] - AMP_Y[i] * 1.45f);
-            float botY = viewH * Math.min(1f, BASE_Y[i] + 0.34f);
+            int fillTint = blendRgb(PEARL_COLOR, accentRgb, FILL_ACCENT_MIX[i] * (1f - 0.35f * curDayMix));
+            int edgeTint = blendRgb(PEARL_COLOR, accentRgb, EDGE_ACCENT_MIX[i] * (1f - 0.35f * curDayMix));
+            int fAlpha = Math.round(FILL_ALPHA[i] * (1f + 0.45f * curDayMix));
+            int eAlpha = Math.round(EDGE_ALPHA[i] * (1f + 0.35f * curDayMix));
+            float topY = viewH * Math.max(0f, baseArr[i] - AMP_Y[i] * 1.45f);
+            float botY = viewH * Math.min(1f, baseArr[i] + 0.34f);
             ribbonFillPaints[i].setShader(new LinearGradient(
                     0f, topY, 0f, botY,
-                    new int[]{withAlpha(fillTint, FILL_ALPHA[i]), withAlpha(fillTint, FILL_ALPHA[i] / 3), 0x00000000},
+                    new int[]{withAlpha(fillTint, fAlpha), withAlpha(fillTint, fAlpha / 3), 0x00000000},
                     new float[]{0f, 0.48f, 1f},
                     Shader.TileMode.CLAMP));
-            ribbonEdgePaints[i].setColor(withAlpha(edgeTint, EDGE_ALPHA[i]));
+            ribbonEdgePaints[i].setColor(withAlpha(edgeTint, eAlpha));
         }
     }
 
@@ -247,11 +277,14 @@ final class XmbSilkWaveView extends View {
             curB += (tgtB - curB) * lerpColor;
             float lerpParallax = Math.min(1f, dt * 3.8f);
             parallax += (targetParallax - parallax) * lerpParallax;
+            curDayMix += (tgtDayMix - curDayMix) * Math.min(1f, dt * 3.6f);
+        } else if (Math.abs(tgtDayMix - curDayMix) > 0.005f) {
+            curDayMix = tgtDayMix;
         }
         rebuildShadersIfNeeded();
 
-        // Base matte OLED backdrop
-        canvas.drawColor(BASE_COLOR);
+        // Base matte OLED Night (#0D0D0F) <-> twilight Daylight (#213E5E)
+        canvas.drawColor(blendRgb(BASE_COLOR, DAY_BASE_COLOR, curDayMix));
 
         // Subtle drifting ambient radial glow (whisper of Aurora mood behind silk waves)
         float gAx = viewW * (0.76f + 0.10f * (float) Math.sin(phase * 0.14f));
@@ -275,8 +308,9 @@ final class XmbSilkWaveView extends View {
         float spanStart = -viewW * 0.08f;
         float spanWidth = viewW * 1.16f;
         float twoPi = (float) (Math.PI * 2.0);
+        float[] baseArr = viewH > viewW ? BASE_Y_PORTRAIT : BASE_Y;
         for (int i = 0; i < RIBBON_COUNT; i++) {
-            float baseY = viewH * BASE_Y[i];
+            float baseY = viewH * baseArr[i];
             float amp = viewH * AMP_Y[i];
             float p1 = phase * SPEED_1[i] + PHASE_OFFSET[i] + parallax * 0.48f * PARALLAX_WEIGHT[i];
             float p2 = phase * SPEED_2[i] - PHASE_OFFSET[i] * 0.65f + parallax * 0.25f * PARALLAX_WEIGHT[i];

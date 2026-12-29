@@ -11,7 +11,7 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
   <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.1-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.2-38BDF8?style=flat-square&labelColor=0D1426" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
 </p>
 
@@ -37,12 +37,12 @@
 | JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
 
 ## Install Release APK
-1. Download `Rudra-Retro-1.3.1-release.apk` and `Rudra-Retro-1.3.1-release.apk.sha256` from the [Releases](../../releases) page.
+1. Download `Rudra-Retro-1.3.2-release.apk` and `Rudra-Retro-1.3.2-release.apk.sha256` from the [Releases](../../releases) page.
 2. Verify checksum and install via ADB:
 
 ```bash
-sha256sum -c Rudra-Retro-1.3.1-release.apk.sha256
-adb install -r Rudra-Retro-1.3.1-release.apk
+sha256sum -c Rudra-Retro-1.3.2-release.apk.sha256
+adb install -r Rudra-Retro-1.3.2-release.apk
 ```
 
 Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).
@@ -71,6 +71,9 @@ Use `KEYSTORE_PATH`, `KEYSTORE_ALIAS`, and `KEYSTORE_PASS` environment variables
 - `src/com/rudra/retro/RetroMainActivity.java` — Standalone Leanback/phone entry screen
 - `src/com/rudra/retro/RetroStationUI.java` — Console shelf, filtering, artwork/cheats fetch, QR pairing dialog
 - `src/com/rudra/retro/RetroPlayerActivity.java` — Isolated `:retro` emulator host (audio, input, states, rewind)
+- `src/com/rudra/retro/RetroSettingsPanel.java` — Responsive TV/portrait settings hub with themes, sky mood & core options
+- `src/com/rudra/retro/CurvySearchWellDrawable.java` — Hardware-accelerated rotating conic-gradient search bar (Uiverse `curvy-earwig-22`)
+- `src/com/rudra/retro/DayNightSwitchView.java` — Animated sun/moon sky mood toggle (Uiverse `strong-squid-82`)
 - `src/com/rudra/retro/PhoneCompanionServer.java` — Local HTTP/WebSocket server for QR gamepad & ROM upload
 - `native/retro/frontend.c` — C11 JNI bridge exporting all 25 `RetroNativeBridge` native methods
 
