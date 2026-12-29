@@ -989,8 +989,9 @@ final class RetroStationUI {
             brandTitle.setLetterSpacing(0.06f);
             brandTitle.setSingleLine(true);
             brandTitle.setIncludeFontPadding(false);
+            brandTitle.setPadding(0,0,dp(4),0);
             MenuTypography.skip(brandTitle);
-            brandTextCol.addView(brandTitle);
+            brandTextCol.addView(brandTitle,new LinearLayout.LayoutParams(portraitMobile?-1:-2,-2));
             int nonZeroConsoles=0;
             for(Integer cv:platformCounts.values())if(cv!=null&&cv>0)nonZeroConsoles++;
             String liveSub;
@@ -1010,7 +1011,7 @@ final class RetroStationUI {
             LinearLayout.LayoutParams ssLp=new LinearLayout.LayoutParams(-2,-2);
             ssLp.topMargin=dp(1);
             brandTextCol.addView(subStats,ssLp);
-            brandLockup.addView(brandTextCol);
+            brandLockup.addView(brandTextCol,portraitMobile?new LinearLayout.LayoutParams(0,-2,1f):new LinearLayout.LayoutParams(-2,-2));
             LinearLayout.LayoutParams btLp=portraitMobile
                     ?new LinearLayout.LayoutParams(0,-2,1f)
                     :new LinearLayout.LayoutParams(-2,-2);

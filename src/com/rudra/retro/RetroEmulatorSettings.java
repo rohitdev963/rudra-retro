@@ -170,8 +170,12 @@ final class RetroEmulatorSettings {
     };
 
     private static final Option[] PS2 = {
-            new Option("play_res_factor", "Resolution factor", "1× native gives best speed on Play! PS2 core.", "1x",
-                    new String[]{"1x", "2x"}, new String[]{"1× Native", "2× HD"})
+            new Option("play_res_multi", "Resolution multiplier", "1× native gives best speed on Play! PS2 core.", "1x",
+                    new String[]{"1x", "2x", "4x", "8x"}, new String[]{"1× Native", "2× HD", "4× QHD", "8× UHD"}),
+            new Option("play_bilinear_filtering", "Bilinear filtering", "Smooths textures slightly; off preserves sharper pixel edges.", "false",
+                    new String[]{"false", "true"}, new String[]{"Off · sharp", "On · smooth"}),
+            new Option("play_presentation_mode", "Presentation mode", "Controls how Play! maps the PS2 framebuffer before Rudra scaling.", "Fit Screen",
+                    new String[]{"Fit Screen", "Fill Screen", "Original Size"}, new String[]{"Fit Screen", "Fill Screen", "Original Size"})
     };
 
     static String platformDisplayName(String platform) {

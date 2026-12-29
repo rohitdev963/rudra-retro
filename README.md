@@ -11,13 +11,14 @@
 <p align="center">
   <img alt="Platform" src="https://img.shields.io/badge/Android-API%2021--34-48F0C8?style=flat-square&labelColor=0D1426" />
   <img alt="ABIs" src="https://img.shields.io/badge/ABIs-arm64--v8a%20%7C%20armeabi--v7a-8B5CF6?style=flat-square&labelColor=0D1426" />
-  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.4-38BDF8?style=flat-square&labelColor=0D1426" />
+  <img alt="Version" src="https://img.shields.io/badge/Version-1.3.5-38BDF8?style=flat-square&labelColor=0D1426" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-C084FC?style=flat-square&labelColor=0D1426" />
 </p>
 
 > **BYO-ROMs Notice:** Zero ROMs, BIOS files, or copyrighted game assets are bundled. Bring your own legally owned game files via Android Storage Access Framework (`ACTION_OPEN_DOCUMENT_TREE`) or upload directly from your phone over local Wi-Fi.
 
 ## Highlights
+- **PS2 Boot Fix & Arcade/CPS2 Legacy Routing (v1.3.5):** Redirected Play! `EXTERNAL_STORAGE` into app-private writable storage (eliminating Android 11+ `/sdcard/Play Data Files` `SIGABRT`), registered `JavaVM*` with `libplay.so` (`Framework::CJavaVM::SetJavaVM`) for `PS2VM Thread`, updated Play! core options (`play_res_multi`, `play_bilinear_filtering`, `play_presentation_mode`), routed keyless/XOR CPS2 dumps (`1944`, `msh`, `mvsc`, `sfa3r1`, `sfz3j`, `vhunt2`, etc.) to `libfbalpha2012_libretro.so` with automatic region-clone zip aliasing (`mshu`, `mvscu`, `sfa3ur1`, `sfz3jr1`, `vhunt2r1`) and duplicate `_2` suffix stripping, added a clear error message for raw CD-ROM `.zip` archives, and fixed `RUDRA RETRO` header clipping on filtered mobile views.
 - **Flagship Title Screen & Library Header Redesign (v1.3.4):** Branded **`RUDRA RETRO`** header lockup with live stats, grouped frosted-glass vector icon dock (`Search | Gamepad | Settings | Close`), single action row (`[colored badge All · 172 ▾] [A–Z ▾] [★] [🎲]`), dynamic cover-glow top wash, balanced Title screen with halo logo, solid `Open Library` CTA, vector icons, pinned footer, and dithered anti-banded silk waves.
 - **Branded Console Picker & Locked Orientation Layouts (v1.3.4):** Full-width mobile Bottom-Sheet console selector (`All Consoles` hero + 2-column glossy hardware badges for NES, SNES, GB/GBC/GBA, Genesis, Dreamcast, Arcade, CPS, PS1, PS2, PSP, N64, Favorites) and Sort sheet (`AZ`, Clock, Star). Mobile locks **Portrait → 3-column `Grid`** and **Landscape → horizontal `Shelf`** (TV stays `Shelf`), with live `onConfigurationChanged` switching and no clutter toggle.
 - **Fast Libretro CDN Cover Search & Live Shelf/Grid Refresh (v1.3.4):** Switched primary catalog lookup from rate-limited GitHub API (`403`) to `thumbnails.libretro.com` HTML directory index (`HTTP 200`), added fuzzy keyword/Roman-numeral matching + interactive multi-match `[Box]/[Title]/[Snap]` picker, and fixed async cover painting for both `GridView` and `RetroShelfView`.
@@ -38,15 +39,22 @@
 | Genesis / Master System / Game Gear / Sega CD / SG-1000 | `libgenesis_plus_gx.so` (Genesis Plus GX) |
 | PlayStation (PS1) | `libpcsx_rearmed.so` (PCSX ReARMed) |
 | Arcade / CPS1–3 / Neo Geo | `libfbneo_libretro.so` + `libfbalpha2012_libretro.so` |
+| Nintendo 64 | `libmupen64plus_next_gles3.so` (Mupen64Plus-Next) |
+| Nintendo DS | `libmelonds.so` (melonDS) |
+| PlayStation Portable (PSP) | `libppsspp.so` (PPSSPP) |
+| Sega Dreamcast | `libflycast.so` (Flycast) |
+| Sega Saturn | `libyabasanshiro.so` (YabaSanshiro) |
+| GameCube / Wii | `libdolphin.so` (Dolphin) |
+| PlayStation 2 (Experimental) | `libplay.so` (Play!) |
 | JNI Bridge | `librudraretro.so` (built from `native/retro/frontend.c`) |
 
 ## Install Release APK
-1. Download `Rudra-Retro-1.3.4-release.apk` and `Rudra-Retro-1.3.4-release.apk.sha256` from the [Releases](../../releases) page.
+1. Download `Rudra-Retro-1.3.5-release.apk` and `Rudra-Retro-1.3.5-release.apk.sha256` from the [Releases](../../releases) page.
 2. Verify checksum and install via ADB:
 
 ```bash
-sha256sum -c Rudra-Retro-1.3.4-release.apk.sha256
-adb install -r Rudra-Retro-1.3.4-release.apk
+sha256sum -c Rudra-Retro-1.3.5-release.apk.sha256
+adb install -r Rudra-Retro-1.3.5-release.apk
 ```
 
 Ethernet-only Android TVs are supported (`android.hardware.wifi` is marked `required="false"`).

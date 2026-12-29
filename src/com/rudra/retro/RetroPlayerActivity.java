@@ -941,6 +941,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             String rawBase = new File(originalName.trim()).getName();
             if (RetroEmulators.isArcadePlatform(currentPlatform)) {
                 rawBase = rawBase.replaceAll("\\s*[\\(\\[][^\\)\\]]*[\\)\\]]", "").trim();
+                rawBase = rawBase.replaceFirst("_[0-9]+(\\.zip)$", "$1");
             }
             String baseName = rawBase.replaceAll("[^a-zA-Z0-9._-]", "_");
             if (baseName.isEmpty() || ".".equals(baseName) || "..".equals(baseName)) baseName = hash + ".zip";
@@ -949,9 +950,18 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
             if (!subDir.isDirectory() && !subDir.mkdirs()) throw new IOException("Temporary ROM storage is unavailable");
             target = new File(subDir, baseName);
             temporary = new File(subDir, baseName + ".tmp");
-            if (RetroEmulators.isArcadePlatform(currentPlatform) && "mvsc.zip".equalsIgnoreCase(baseName)) {
-                File existingMvscu = new File(subDir, "mvscu.zip");
-                if (existingMvscu.isFile() && existingMvscu.length() == bytes.length) return existingMvscu;
+            if (RetroEmulators.isArcadePlatform(currentPlatform)) {
+                String lowerBase = baseName.toLowerCase(java.util.Locale.ROOT);
+                String alias = "mvsc.zip".equals(lowerBase) ? "mvscu.zip"
+                        : "msh.zip".equals(lowerBase) ? "mshu.zip"
+                        : ("sfa3.zip".equals(lowerBase) || "sfa3r1.zip".equals(lowerBase)) ? "sfa3ur1.zip"
+                        : "sfz3j.zip".equals(lowerBase) ? "sfz3jr1.zip"
+                        : "vhunt2.zip".equals(lowerBase) ? "vhunt2r1.zip"
+                        : null;
+                if (alias != null) {
+                    File existingAlias = new File(subDir, alias);
+                    if (existingAlias.isFile() && existingAlias.length() == bytes.length) return existingAlias;
+                }
             }
         } else {
             target = new File(directory, hash + "." + suffix);
@@ -992,34 +1002,78 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         return "nes";
     }
 
-    /** Routes legacy XOR-encrypted MAME/FBA2012 arcade zips to libfbalpha2012_libretro.so and keeps modern sets (including CPS1) on FBNeo. */
-    private File[] resolveArcadeCoreAndRom(File defaultCore, File romFile) {
+    /** Routes legacy XOR-encrypted and keyless CPS2 arcade zips to libfbalpha2012_libretro.so and aligns region romset filenames. */
+    private File[] resolveArcadeCoreAndRom(File defaultCore, File romFile) throws IOException {
         File fallback = RetroEmulators.fallbackArcadeCore(this);
-        if (fallback == null) return new File[]{defaultCore, romFile};
-        boolean hasXor = false, hasMvcu03d = false;
+        boolean hasXor = false, hasKey = false;
+        boolean hasMvcu03d = false, hasMshu03 = false, hasSz3u03 = false, hasSz3j03a = false, hasVh2j03 = false, hasNffu03 = false;
+        boolean hasCps2LegacyProg = false;
+        boolean hasDiscImage = false, hasRomLikeEntry = false;
         try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(romFile)) {
             java.util.Enumeration<? extends java.util.zip.ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
-                String entry = entries.nextElement().getName().toLowerCase(java.util.Locale.ROOT);
+                java.util.zip.ZipEntry ze = entries.nextElement();
+                if (ze.isDirectory()) continue;
+                String entry = ze.getName().toLowerCase(java.util.Locale.ROOT);
                 int slash = entry.lastIndexOf('/');
                 String base = slash >= 0 ? entry.substring(slash + 1) : entry;
+                if (base.endsWith(".ccd") || base.endsWith(".img") || base.endsWith(".sub")
+                        || base.endsWith(".cue") || base.endsWith(".chd") || base.endsWith(".iso")) {
+                    hasDiscImage = true;
+                    continue;
+                }
+                if (base.endsWith(".html") || base.endsWith(".txt") || base.endsWith(".nfo")
+                        || base.endsWith(".tif") || base.endsWith(".png") || base.endsWith(".jpg")) {
+                    continue;
+                }
+                hasRomLikeEntry = true;
                 if (base.matches("^[a-z0-9_]{3,10}x\\.[0-9]{2,3}[a-z]?$")) hasXor = true;
+                if (base.endsWith(".key")) hasKey = true;
                 if ("mvcu.03d".equals(base)) hasMvcu03d = true;
+                else if ("mshu.03".equals(base)) hasMshu03 = true;
+                else if ("sz3u.03".equals(base)) hasSz3u03 = true;
+                else if ("sz3j.03a".equals(base)) hasSz3j03a = true;
+                else if ("vh2j.03".equals(base)) hasVh2j03 = true;
+                else if ("nffu.03".equals(base)) hasNffu03 = true;
+                if ("nffu.03".equals(base) || "nffe.03".equals(base) || "mvcu.03d".equals(base)
+                        || "mshu.03".equals(base) || "mvsu.03d".equals(base) || "sz3u.03".equals(base)
+                        || "sz3j.03a".equals(base) || "vh2j.03".equals(base) || "vm3u.03d".equals(base)
+                        || "xmnu.03e".equals(base) || "smbe.03b".equals(base) || "cscj.03".equals(base)) {
+                    hasCps2LegacyProg = true;
+                }
             }
         } catch (Exception ignored) {
             return new File[]{defaultCore, romFile};
         }
+        if (hasDiscImage && !hasRomLikeEntry) {
+            throw new IOException("This .zip contains a CD image (.ccd/.img/.sub), not an arcade romset. Extract it or convert it to .chd.");
+        }
         String lowerName = romFile.getName().toLowerCase(java.util.Locale.ROOT);
-        boolean useLegacyFba = hasXor;
-        if (!useLegacyFba) return new File[]{defaultCore, romFile};
+        String stem = lowerName.endsWith(".zip") ? lowerName.substring(0, lowerName.length() - 4) : lowerName;
+        String cleanStem = stem.replaceFirst("_[0-9]+$", "");
+        String targetName = cleanStem + ".zip";
+        boolean useLegacyFba = fallback != null && (hasXor || (!hasKey && (hasCps2LegacyProg || hasNffu03)));
+        if (useLegacyFba) {
+            if ("mvsc".equals(cleanStem) && hasMvcu03d) targetName = "mvscu.zip";
+            else if ("msh".equals(cleanStem) && hasMshu03) targetName = "mshu.zip";
+            else if (("sfa3".equals(cleanStem) || "sfa3r1".equals(cleanStem)) && hasSz3u03) targetName = "sfa3ur1.zip";
+            else if ("sfz3j".equals(cleanStem) && hasSz3j03a) targetName = "sfz3jr1.zip";
+            else if ("vhunt2".equals(cleanStem) && hasVh2j03) targetName = "vhunt2r1.zip";
+        }
         File targetRom = romFile;
-        if ("mvsc.zip".equals(lowerName) && hasMvcu03d) {
-            File mvscu = new File(romFile.getParentFile(), "mvscu.zip");
-            if (mvscu.isFile() || romFile.renameTo(mvscu)) {
-                targetRom = mvscu;
+        if (!targetName.equalsIgnoreCase(romFile.getName())) {
+            File candidate = new File(romFile.getParentFile(), targetName);
+            if (candidate.isFile() && candidate.length() == romFile.length()) {
+                targetRom = candidate;
+            } else if ((!candidate.exists() || candidate.delete()) && romFile.renameTo(candidate)) {
+                targetRom = candidate;
             }
         }
-        return new File[]{fallback, targetRom};
+        if (useLegacyFba) {
+            android.util.Log.i("DetoxRetro", "Routing legacy arcade romset " + targetRom.getName() + " to " + fallback.getName());
+            return new File[]{fallback, targetRom};
+        }
+        return new File[]{defaultCore, targetRom};
     }
 
     private void stageArcadeSiblingBios(RetroLibrary.Game selected, File systemDirectory) {

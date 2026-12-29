@@ -45,7 +45,7 @@ final class RetroGamePolicy {
             "alpham2","androdun","artoffig"
     };
     private static final String[] CPS2_ROMS = {
-            "mvsc","sfa","sfa2","sfa3","xmvsf","msh","mshvsf","avsp","ddsom","ddtod","19xx","1944","progear",
+            "mvsc","sfa","sfa2","sfa3","sfz3","xmvsf","msh","mshvsf","avsp","ddsom","ddtod","19xx","1944","progear",
             "ssf2","ssf2t","gigawing","vsav","vsav2","vhunt2","dstlk","nwarr","cybots","armwar","batcir","csclub",
             "dimahoo","ecofghtr","ffightaec2","hsf2","megaman2","mmancp2","mpang","pgear","pzloop2","ringdest",
             "sftm","spf2t","vampj","xmcota","choko","jyangoku","qndream"
@@ -55,7 +55,7 @@ final class RetroGamePolicy {
             "ghouls","knights","kod","lostwrld","megaman","mercs","msword","mtwins","nemo","pang3","pnickj","punisher",
             "qad","sf2","sf2ce","sf2hf","slammast","strider","unsquad","varth","willow","wof"
     };
-    private static final String[] ARCADE_TITLE_SUFFIXES = {"ur1","jr1","er1","ar1","r1","r2","u","j","e","a","w","h"};
+    private static final String[] ARCADE_TITLE_SUFFIXES = {"ur1","jr1","er1","ar1","r1","r2","u1","u2","j1","j2","u","j","e","a","w","h"};
     private static final java.util.regex.Pattern ROM_PREFIX_REST_PATTERN = java.util.regex.Pattern.compile("(?:u|j|a|e|w|r|h)(?:[0-9]{0,2}|r[0-9]+|a|b|e|u|j|o|s|t)?");
     private static final java.util.regex.Pattern ROM_SEP_SUFFIX_PATTERN = java.util.regex.Pattern.compile("^[_ \\-](?:usa|us|u|jpn|jp|j|eur|eu|e|world|w|asia|a|rev[a-z0-9]*|r[0-9]+|v[0-9]+|b[0-9]*|h[0-9]*|set[0-9]*|[0-9]{1,2}[a-z]?)(?:$|[_ \\-(])");
 
@@ -66,7 +66,7 @@ final class RetroGamePolicy {
         if(lower.contains("cps2"))return "CPS2";
         if(lower.contains("cps1"))return "CPS1";
         int at=lower.lastIndexOf('.');
-        String stem=at>0?lower.substring(0,at):lower;
+        String stem=(at>0?lower.substring(0,at):lower).replaceFirst("_[0-9]+$","");
         for(String cps3:CPS3_ROMS)if(matchesRomPrefix(stem,cps3))return "CPS3";
         for(String ng:NEOGEO_ROMS)if(matchesRomPrefix(stem,ng))return "Neo Geo";
         for(String cps2:CPS2_ROMS)if(matchesRomPrefix(stem,cps2))return "CPS2";
@@ -112,7 +112,7 @@ final class RetroGamePolicy {
 
     private static String arcadeTitle(String rawStem){
         if(rawStem==null)return null;
-        String key=rawStem.trim().toLowerCase(Locale.ROOT);
+        String key=rawStem.trim().toLowerCase(Locale.ROOT).replaceFirst("_[0-9]+$","");
         String exact=ARCADE_TITLES.get(key);
         if(exact!=null)return exact;
         if(key.length()>3){
@@ -196,6 +196,7 @@ final class RetroGamePolicy {
         m.put("sfa","Street Fighter Alpha: Warriors' Dreams");
         m.put("sfa2","Street Fighter Alpha 2");
         m.put("sfa3","Street Fighter Alpha 3");
+        m.put("sfz3","Street Fighter Zero 3");
         m.put("sftm","Street Fighter: The Movie");
         m.put("spf2t","Super Puzzle Fighter II Turbo");
         m.put("ssf2","Super Street Fighter II: The New Challengers");

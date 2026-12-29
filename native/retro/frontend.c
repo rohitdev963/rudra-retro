@@ -1,3 +1,4 @@
+#define _POSIX_C_SOURCE 200809L
 #include <jni.h>
 #include <android/bitmap.h>
 #include <android/log.h>
@@ -1064,6 +1065,20 @@ JNIEXPORT jdouble JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeStart(
     core.set_audio_batch(audio_callback);
     core.set_input_poll(input_poll_callback);
     core.set_input_state(input_state_callback);
+    if (strcmp(so_name, "libplay.so") == 0) {
+        if (save_directory[0] != '\0') {
+            setenv("EXTERNAL_STORAGE", save_directory, 1);
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG,
+                    "Redirected Play! EXTERNAL_STORAGE to %s", save_directory);
+        }
+        typedef void (*play_set_jvm_fn)(JavaVM *);
+        play_set_jvm_fn set_jvm = (play_set_jvm_fn)dlsym(core.handle, "_ZN9Framework7CJavaVM9SetJavaVMEP7_JavaVM");
+        JavaVM *jvm = NULL;
+        if (set_jvm && (*env)->GetJavaVM(env, &jvm) == JNI_OK && jvm) {
+            set_jvm(jvm);
+            __android_log_print(ANDROID_LOG_INFO, LOG_TAG, "Registered JavaVM with libplay.so");
+        }
+    }
     core.init();
     core_initialized = true;
     struct retro_system_info sys_info;
@@ -1102,7 +1117,12 @@ JNIEXPORT jdouble JNICALL Java_com_rudra_retro_RetroNativeBridge_nativeStart(
     struct retro_game_info game = { content_path, rom_data, rom_size, NULL };
     bool ok = core.load_game(&game);
     free(rom_data);
-    if (!ok) { stop_core(); return 0.0; }
+    if (!ok) {
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
+                "%s failed to load content: %s", so_name, content_path);
+        stop_core();
+        return 0.0;
+    }
     game_loaded = true;
     struct retro_system_av_info av;
     memset(&av, 0, sizeof(av));
