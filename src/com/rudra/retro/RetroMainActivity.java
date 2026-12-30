@@ -71,6 +71,7 @@ public final class RetroMainActivity extends Activity {
     private TextView verSub;
 
     private FrameLayout heroCard;
+    private ImageView heroSoftWash;
     private ImageView heroBackdrop;
     private ImageView heroPortraitInset;
     private LinearLayout heroConsoleChip;
@@ -79,6 +80,7 @@ public final class RetroMainActivity extends Activity {
     private TextView heroTitle;
     private TextView heroMeta;
     private TextView heroAction;
+    private VoltageButtonDrawable heroVoltage;
 
     private LinearLayout browseCard;
     private FrameLayout browseIconWrap;
@@ -146,18 +148,20 @@ public final class RetroMainActivity extends Activity {
         atmosphere = new HomeAtmosphereDrawable(currentThemeAccent, currentArtTone, d);
         root.setBackground(atmosphere);
 
-        // Layer 2: Soft downscaled artwork wash (fades smoothly into the themed studio base)
+        // Layer 2: Soft downscaled artwork wash (fades smoothly into full viewport — zero horizontal seam)
         backdropArt = new ImageView(this);
         backdropArt.setScaleType(ImageView.ScaleType.CENTER_CROP);
         backdropArt.setAlpha(0f);
-        root.addView(backdropArt, new FrameLayout.LayoutParams(-1, Math.round((isPortrait ? 600 : 420) * d), Gravity.TOP));
+        backdropArt.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(backdropArt, new FrameLayout.LayoutParams(-1, -1));
 
         View backdropVeil = new View(this);
         backdropVeil.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x7A090B10, 0xCC0B0D13, 0xFF0C0E13}));
-        backdropVeil.setAlpha(0.92f);
-        root.addView(backdropVeil, new FrameLayout.LayoutParams(-1, Math.round((isPortrait ? 610 : 430) * d), Gravity.TOP));
+                new int[]{0x5C090B10, 0xA80B0D13, 0xDC0C0E13, 0xEE0C0E13}));
+        backdropVeil.setAlpha(0.86f);
+        backdropVeil.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(backdropVeil, new FrameLayout.LayoutParams(-1, -1));
 
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
@@ -177,6 +181,7 @@ public final class RetroMainActivity extends Activity {
             ImageView appMark = new ImageView(this);
             appMark.setImageBitmap(decodeRaw(appIconId));
             appMark.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            appMark.setContentDescription("Rudra Retro icon");
             roundOutline(appMark, 14f * d);
             LinearLayout.LayoutParams amLp = new LinearLayout.LayoutParams(Math.round(52 * d), Math.round(52 * d));
             amLp.rightMargin = Math.round(14 * d);
@@ -237,7 +242,8 @@ public final class RetroMainActivity extends Activity {
         themeLabel.setTypeface(TITLE_FONT);
         themeLabel.setIncludeFontPadding(false);
         themeChip.addView(themeLabel);
-        header.addView(themeChip, new LinearLayout.LayoutParams(-2, Math.round(40 * d)));
+        themeChip.setMinimumHeight(Math.round(48 * d));
+        header.addView(themeChip, new LinearLayout.LayoutParams(-2, Math.round(48 * d)));
 
         LinearLayout.LayoutParams hLp = new LinearLayout.LayoutParams(-1, -2);
         hLp.bottomMargin = Math.round((isPortrait ? 24 : 16) * d);
@@ -257,59 +263,41 @@ public final class RetroMainActivity extends Activity {
             else retro.open();
         });
 
+        heroSoftWash = new ImageView(this);
+        heroSoftWash.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroSoftWash.setAlpha(0.62f);
+        heroSoftWash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        heroCard.addView(heroSoftWash, new FrameLayout.LayoutParams(-1, -1));
+
         heroBackdrop = new ImageView(this);
         heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        heroBackdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         heroCard.addView(heroBackdrop, new FrameLayout.LayoutParams(-1, -1));
 
         View heroScrim = new View(this);
         heroScrim.setBackground(new GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x10080A0F, 0x48090B11, 0xEA0B0D14}));
+                new int[]{0x08080A0F, 0x38090B11, 0xEA0B0D14}));
+        heroScrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         heroCard.addView(heroScrim, new FrameLayout.LayoutParams(-1, -1));
 
         // Optional sharp uncropped cover frame shown only for vertical (portrait) box arts (e.g. PS2/PSP)
         heroPortraitInset = new ImageView(this);
         heroPortraitInset.setScaleType(ImageView.ScaleType.CENTER_CROP);
         heroPortraitInset.setVisibility(View.GONE);
+        heroPortraitInset.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         roundOutline(heroPortraitInset, 14f * d);
         heroPortraitInset.setElevation(Math.round(10 * d));
         FrameLayout.LayoutParams piLp = new FrameLayout.LayoutParams(Math.round(134 * d), Math.round(182 * d), Gravity.END | Gravity.CENTER_VERTICAL);
         piLp.rightMargin = Math.round(20 * d);
         heroCard.addView(heroPortraitInset, piLp);
 
-        // Top-right translucent hardware badge (real libretro console PNG + system name)
-        heroConsoleChip = new LinearLayout(this);
-        heroConsoleChip.setOrientation(LinearLayout.HORIZONTAL);
-        heroConsoleChip.setGravity(Gravity.CENTER_VERTICAL);
-        heroConsoleChip.setPadding(Math.round(11 * d), Math.round(6 * d), Math.round(13 * d), Math.round(6 * d));
-        GradientDrawable chipBg = new GradientDrawable();
-        chipBg.setColor(0xCE101218);
-        chipBg.setCornerRadius(999f * d);
-        chipBg.setStroke(Math.max(1, Math.round(0.9f * d)), 0x3AFFFFFF);
-        heroConsoleChip.setBackground(chipBg);
-        heroConsoleChip.setVisibility(View.GONE);
-
-        heroConsoleIcon = new ImageView(this);
-        heroConsoleIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        LinearLayout.LayoutParams hciLp = new LinearLayout.LayoutParams(Math.round(26 * d), Math.round(26 * d));
-        hciLp.rightMargin = Math.round(7 * d);
-        heroConsoleChip.addView(heroConsoleIcon, hciLp);
-
-        heroConsoleText = new TextView(this);
-        heroConsoleText.setTextColor(INK_PRIMARY);
-        heroConsoleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        heroConsoleText.setTypeface(TITLE_FONT);
-        heroConsoleText.setIncludeFontPadding(false);
-        heroConsoleChip.addView(heroConsoleText);
-        FrameLayout.LayoutParams ccLp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.TOP);
-        ccLp.topMargin = Math.round(16 * d);
-        ccLp.rightMargin = Math.round(16 * d);
-        heroCard.addView(heroConsoleChip, ccLp);
-
-        // Bottom-left hero copy + big tactile Resume pill (NO eyebrow kicker above heading!)
+        // Bottom-left hero copy + inline hardware chip + tactile Resume visual pill (single focus stop on heroCard!)
         LinearLayout heroBottom = new LinearLayout(this);
         heroBottom.setOrientation(LinearLayout.VERTICAL);
-        heroBottom.setPadding(Math.round(22 * d), Math.round(16 * d), Math.round(22 * d), Math.round(22 * d));
+        heroBottom.setClipChildren(false);
+        heroBottom.setClipToPadding(false);
+        heroBottom.setPadding(Math.round(22 * d), Math.round(16 * d), Math.round(22 * d), Math.round(26 * d));
 
         heroTitle = new TextView(this);
         heroTitle.setText("Your retro shelf");
@@ -322,6 +310,39 @@ public final class RetroMainActivity extends Activity {
         heroTitle.setIncludeFontPadding(false);
         heroBottom.addView(heroTitle, new LinearLayout.LayoutParams(-1, -2));
 
+        // Inline meta row: compact hardware console badge + "Last played · 1m" (keeps cover artwork 100% unobstructed!)
+        LinearLayout metaRow = new LinearLayout(this);
+        metaRow.setOrientation(LinearLayout.HORIZONTAL);
+        metaRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        heroConsoleChip = new LinearLayout(this);
+        heroConsoleChip.setOrientation(LinearLayout.HORIZONTAL);
+        heroConsoleChip.setGravity(Gravity.CENTER_VERTICAL);
+        heroConsoleChip.setPadding(Math.round(8 * d), Math.round(4 * d), Math.round(10 * d), Math.round(4 * d));
+        GradientDrawable chipBg = new GradientDrawable();
+        chipBg.setColor(0xD412151E);
+        chipBg.setCornerRadius(999f * d);
+        chipBg.setStroke(Math.max(1, Math.round(0.9f * d)), 0x36FFFFFF);
+        heroConsoleChip.setBackground(chipBg);
+        heroConsoleChip.setVisibility(View.GONE);
+
+        heroConsoleIcon = new ImageView(this);
+        heroConsoleIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        heroConsoleIcon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams hciLp = new LinearLayout.LayoutParams(Math.round(19 * d), Math.round(19 * d));
+        hciLp.rightMargin = Math.round(6 * d);
+        heroConsoleChip.addView(heroConsoleIcon, hciLp);
+
+        heroConsoleText = new TextView(this);
+        heroConsoleText.setTextColor(INK_PRIMARY);
+        heroConsoleText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        heroConsoleText.setTypeface(TITLE_FONT);
+        heroConsoleText.setIncludeFontPadding(false);
+        heroConsoleChip.addView(heroConsoleText);
+        LinearLayout.LayoutParams ccLp = new LinearLayout.LayoutParams(-2, -2);
+        ccLp.rightMargin = Math.round(10 * d);
+        metaRow.addView(heroConsoleChip, ccLp);
+
         heroMeta = new TextView(this);
         heroMeta.setText("Add ROMs to start playing");
         heroMeta.setTextColor(INK_SECONDARY);
@@ -329,32 +350,42 @@ public final class RetroMainActivity extends Activity {
         heroMeta.setFontFeatureSettings("tnum");
         heroMeta.setSingleLine(true);
         heroMeta.setEllipsize(TextUtils.TruncateAt.END);
+        metaRow.addView(heroMeta, new LinearLayout.LayoutParams(0, -2, 1f));
+
         LinearLayout.LayoutParams hmLp = new LinearLayout.LayoutParams(-1, -2);
-        hmLp.topMargin = Math.round(6 * d);
-        hmLp.bottomMargin = Math.round(18 * d);
-        heroBottom.addView(heroMeta, hmLp);
+        hmLp.topMargin = Math.round(8 * d);
+        hmLp.bottomMargin = Math.round(16 * d);
+        heroBottom.addView(metaRow, hmLp);
 
         heroAction = new TextView(this);
         heroAction.setText("Open Library");
-        heroAction.setTextColor(0xFF0C0E13);
+        heroAction.setTextColor(Color.WHITE);
         heroAction.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16.5f);
         heroAction.setTypeface(TITLE_FONT);
         heroAction.setGravity(Gravity.CENTER);
         heroAction.setSingleLine(true);
         heroAction.setMinWidth(Math.round(170 * d));
         heroAction.setPadding(Math.round(28 * d), 0, Math.round(30 * d), 0);
-        HomeIcon playIco = new HomeIcon(HomeIcon.ICON_PLAY, 0xFF0C0E13, d);
+        HomeIcon playIco = new HomeIcon(HomeIcon.ICON_PLAY, Color.WHITE, d);
         playIco.setBounds(0, 0, Math.round(18 * d), Math.round(18 * d));
         heroAction.setCompoundDrawables(playIco, null, null, null);
         heroAction.setCompoundDrawablePadding(Math.round(9 * d));
-        heroAction.setBackground(new TactileKeyDrawable(0xFFF5F6FA, 0xFFCFD4E0, 0xFFFFFFFF, 999f, d));
-        heroAction.setFocusable(true);
-        heroAction.setClickable(true);
-        heroAction.setOnClickListener(v -> {
-            if (retro == null) return;
-            if (currentHeroGame != null) retro.launchFromHome(currentHeroGame);
-            else retro.open();
-        });
+        if (heroVoltage != null) heroVoltage.stop();
+        heroVoltage = new VoltageButtonDrawable(d);
+        SharedPreferences mPrefs = getSharedPreferences("config", 0);
+        boolean homeMotion = !DetoxSmartEngine.isLowRamDevice(this)
+                && TvMotionPolicy.motionAllowed(
+                        mPrefs.getBoolean("gamingMotion", true),
+                        mPrefs.contains("launcherMotionPreset"),
+                        mPrefs.getInt("launcherMotionPreset", 0),
+                        mPrefs.getInt("launcherAnimationMode", 0),
+                        Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled());
+        heroVoltage.setMotionAllowed(homeMotion);
+        heroAction.setBackground(heroVoltage);
+        heroVoltage.start();
+        heroAction.setFocusable(false);
+        heroAction.setClickable(false);
+        heroAction.setDuplicateParentStateEnabled(true);
         heroBottom.addView(heroAction, new LinearLayout.LayoutParams(-2, Math.round(54 * d)));
 
         heroCard.addView(heroBottom, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
@@ -441,6 +472,8 @@ public final class RetroMainActivity extends Activity {
 
         HorizontalScrollView stripScroll = new HorizontalScrollView(this);
         stripScroll.setHorizontalScrollBarEnabled(false);
+        stripScroll.setHorizontalFadingEdgeEnabled(true);
+        stripScroll.setFadingEdgeLength(Math.round(36 * d));
         stripScroll.setFillViewport(true);
         LinearLayout strip = new LinearLayout(this);
         strip.setOrientation(LinearLayout.HORIZONTAL);
@@ -452,6 +485,7 @@ public final class RetroMainActivity extends Activity {
             sv.setImageBitmap(hw);
             sv.setScaleType(ImageView.ScaleType.FIT_CENTER);
             sv.setAlpha(0.95f);
+            sv.setContentDescription(CONSOLE_STRIP[i] + " supported");
             LinearLayout.LayoutParams svLp = new LinearLayout.LayoutParams(Math.round(32 * d), Math.round(32 * d));
             if (i > 0) svLp.leftMargin = Math.round(12 * d);
             strip.addView(sv, svLp);
@@ -461,7 +495,7 @@ public final class RetroMainActivity extends Activity {
 
         TextView byo = new TextView(this);
         byo.setText("BYO ROMs · Zero games bundled");
-        byo.setTextColor(0xA69399AA);
+        byo.setTextColor(0xC2A3AAB9);
         byo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         byo.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams byoLp = new LinearLayout.LayoutParams(-1, -2);
@@ -483,7 +517,7 @@ public final class RetroMainActivity extends Activity {
             return insets;
         });
         if (Build.VERSION.SDK_INT >= 20) root.requestApplyInsets();
-        if (isTv) heroAction.requestFocus();
+        if (isTv) heroCard.requestFocus();
         return root;
     }
 
@@ -498,8 +532,8 @@ public final class RetroMainActivity extends Activity {
         LinearLayout tile = new LinearLayout(this);
         tile.setOrientation(LinearLayout.VERTICAL);
         tile.setGravity(Gravity.CENTER);
-        tile.setMinimumHeight(Math.round(128 * d));
-        tile.setPadding(Math.round(8 * d), Math.round(16 * d), Math.round(8 * d), Math.round(16 * d));
+        tile.setMinimumHeight(Math.round(112 * d));
+        tile.setPadding(Math.round(8 * d), Math.round(14 * d), Math.round(8 * d), Math.round(14 * d));
         tile.setBackground(themedCardBg(0xD8151822, 0x24FFFFFF, 18f * d, d));
         tile.setFocusable(true);
         tile.setClickable(true);
@@ -534,10 +568,10 @@ public final class RetroMainActivity extends Activity {
         }
         if (themeLabel != null && retro != null) themeLabel.setText(retro.homeThemeLabel());
         if (heroCard != null) heroCard.setBackground(heroFrameBg(currentThemeAccent, currentArtTone, d));
-        if (browseCard != null) browseCard.setBackground(themedCardBg(0xD9171A24, blendStroke(currentThemeAccent, 0x4D), 18f * d, d));
+        if (browseCard != null) browseCard.setBackground(themedCardBg(0xD9171A24, blendStroke(currentThemeAccent, 0x4D), 20f * d, d));
         if (browseIconWrap != null) browseIconWrap.setBackground(themedIconWell(currentThemeAccent, d));
         for (LinearLayout t : utilTiles) {
-            t.setBackground(themedCardBg(0xD8151822, blendStroke(currentThemeAccent, 0x26), 16f * d, d));
+            t.setBackground(themedCardBg(0xD8151822, blendStroke(currentThemeAccent, 0x26), 18f * d, d));
         }
     }
 
@@ -579,7 +613,7 @@ public final class RetroMainActivity extends Activity {
         GradientDrawable bg = new GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 new int[]{tRgb | 0x55000000, 0xFF151822, aRgb | 0x22000000});
-        bg.setCornerRadius(22f * d);
+        bg.setCornerRadius(24f * d);
         bg.setStroke(Math.max(1, Math.round(1.1f * d)), blendStroke(accent, 0x52));
         return bg;
     }
@@ -606,7 +640,7 @@ public final class RetroMainActivity extends Activity {
         if (browseCount != null) {
             browseCount.setText(count > 0
                     ? count + (count == 1 ? " game" : " games") + " across " + consoles + (consoles == 1 ? " console" : " consoles")
-                    : "Explore consoles & ROM folders");
+                    : "Browse your ROM collection");
         }
 
         final RetroLibrary.Game lastGame = retro.lastPlayedGame();
@@ -614,10 +648,12 @@ public final class RetroMainActivity extends Activity {
         final int gen = ++homeLoadGen;
 
         if (lastGame != null) {
-            heroTitle.setText(RetroStationUI.cleanDisplayTitle(lastGame.title()));
+            String cleanHeroTitle = RetroStationUI.cleanDisplayTitle(lastGame.title());
+            heroTitle.setText(cleanHeroTitle);
             String pt = lastGame.playTimeMs >= 5_000L ? " · " + RetroLibrary.formatPlayTime(lastGame.playTimeMs) : "";
             heroMeta.setText("Last played" + pt);
             heroAction.setText("Resume");
+            heroCard.setContentDescription("Resume " + cleanHeroTitle + " on " + shortConsoleLabel(lastGame.platform));
             Bitmap hw = ConsoleGlyphDrawable.hardwareBitmap(this, lastGame.platform);
             if (hw != null) {
                 heroConsoleIcon.setImageBitmap(hw);
@@ -630,9 +666,10 @@ public final class RetroMainActivity extends Activity {
             currentArtTone = fallbackTone;
             applyThemeTint(d);
             heroPortraitInset.setVisibility(View.GONE);
+            if (heroSoftWash != null) heroSoftWash.setImageDrawable(null);
             if (hw != null) {
                 heroBackdrop.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                heroBackdrop.setPadding(Math.round(90 * d), Math.round(30 * d), Math.round(90 * d), Math.round(90 * d));
+                heroBackdrop.setPadding(Math.round(90 * d), Math.round(30 * d), Math.round(90 * d), Math.round(120 * d));
                 heroBackdrop.setImageBitmap(hw);
             }
             new Thread(() -> {
@@ -646,22 +683,32 @@ public final class RetroMainActivity extends Activity {
                     if (loaded != null) {
                         currentArtTone = tone;
                         applyThemeTint(d);
-                        boolean isTall = loaded.getHeight() > loaded.getWidth() * 1.15f;
+                        float ratio = loaded.getWidth() / (float) Math.max(1, loaded.getHeight());
+                        boolean isTall = ratio < 0.87f;
+                        boolean isWide = ratio > 1.18f;
                         if (isTall) {
+                            if (heroSoftWash != null) heroSoftWash.setImageBitmap(soft != null ? soft : loaded);
                             heroBackdrop.setPadding(0, 0, 0, 0);
                             heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
                             heroBackdrop.setImageBitmap(soft != null ? soft : loaded);
                             heroPortraitInset.setImageBitmap(loaded);
                             heroPortraitInset.setVisibility(View.VISIBLE);
+                        } else if (isWide) {
+                            heroPortraitInset.setVisibility(View.GONE);
+                            if (heroSoftWash != null) heroSoftWash.setImageBitmap(soft != null ? soft : loaded);
+                            heroBackdrop.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                            heroBackdrop.setPadding(Math.round(16 * d), Math.round(16 * d), Math.round(16 * d), Math.round(148 * d));
+                            heroBackdrop.setImageBitmap(loaded);
                         } else {
                             heroPortraitInset.setVisibility(View.GONE);
+                            if (heroSoftWash != null) heroSoftWash.setImageDrawable(null);
                             heroBackdrop.setPadding(0, 0, 0, 0);
                             heroBackdrop.setScaleType(ImageView.ScaleType.CENTER_CROP);
                             heroBackdrop.setImageBitmap(loaded);
                         }
                         if (soft != null && backdropArt != null) {
                             backdropArt.setImageBitmap(soft);
-                            backdropArt.animate().alpha(0.32f).setDuration(320L).start();
+                            backdropArt.animate().alpha(0.28f).setDuration(320L).start();
                         }
                     }
                 });
@@ -673,13 +720,15 @@ public final class RetroMainActivity extends Activity {
                     : "Your retro shelf");
             heroMeta.setText(count > 0 ? count + " games ready" : "Add a ROM folder to begin");
             heroAction.setText("Open Library");
+            heroCard.setContentDescription("Open Retro Library");
             heroConsoleChip.setVisibility(View.GONE);
             heroPortraitInset.setVisibility(View.GONE);
+            if (heroSoftWash != null) heroSoftWash.setImageDrawable(null);
             applyThemeTint(d);
             Bitmap defHw = ConsoleGlyphDrawable.hardwareBitmap(this, "N64");
             if (defHw != null) {
                 heroBackdrop.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                heroBackdrop.setPadding(Math.round(90 * d), Math.round(30 * d), Math.round(90 * d), Math.round(90 * d));
+                heroBackdrop.setPadding(Math.round(90 * d), Math.round(30 * d), Math.round(90 * d), Math.round(120 * d));
                 heroBackdrop.setImageBitmap(defHw);
             }
         }
@@ -690,7 +739,7 @@ public final class RetroMainActivity extends Activity {
             String vn = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             if (vn != null && !vn.isEmpty()) return vn;
         } catch (Exception ignored) {}
-        return "1.4.0";
+        return "1.4.1";
     }
 
     private static String shortConsoleLabel(String platform) {
@@ -936,6 +985,7 @@ public final class RetroMainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         applyImmersiveFullscreen();
+        if (heroVoltage != null) heroVoltage.start();
         if (retro != null) retro.resume();
         updateStatus();
         if (!libraryAutoOpened) {
@@ -947,6 +997,7 @@ public final class RetroMainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        if (heroVoltage != null) heroVoltage.stop();
         if (retro != null) retro.pause();
         super.onPause();
     }
@@ -963,6 +1014,7 @@ public final class RetroMainActivity extends Activity {
 
     @Override protected void onDestroy() {
         homeLoadGen++;
+        if (heroVoltage != null) { heroVoltage.stop(); heroVoltage = null; }
         if (retro != null) {
             retro.close();
             retro = null;

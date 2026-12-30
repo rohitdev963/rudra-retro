@@ -98,6 +98,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     private int safeLeft, safeTop, safeRight, safeBottom;
     private TextView status;
     private LinearLayout loadingOverlay;
+    private CircuitBoardLoaderDrawable circuitLoader;
     private RetroLaunchIndicator launchIndicator;
     private AlertDialog menu;
     private volatile PhoneCompanionServer ownedPairingServer;
@@ -332,26 +333,35 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         raLp.topMargin = dp(18);
         raLp.rightMargin = dp(20);
         root.addView(raToastOverlay, raLp);
-        loadingOverlay=new LinearLayout(this);loadingOverlay.setOrientation(LinearLayout.HORIZONTAL);
-        loadingOverlay.setGravity(Gravity.CENTER_VERTICAL);loadingOverlay.setPadding(dp(16),dp(10),dp(18),dp(10));
-        loadingOverlay.setBackground(DetoxDialogStyle.menuSurface(dp(14),dp(1)));
-        launchIndicator=new RetroLaunchIndicator(this);
-        loadingOverlay.addView(launchIndicator,new LinearLayout.LayoutParams(dp(220),dp(26)));
+        loadingOverlay=new LinearLayout(this);loadingOverlay.setOrientation(LinearLayout.VERTICAL);
+        loadingOverlay.setGravity(Gravity.CENTER_HORIZONTAL);loadingOverlay.setPadding(dp(20),dp(16),dp(20),dp(16));
+        loadingOverlay.setBackground(DetoxDialogStyle.menuSurface(dp(18),dp(1)));
+        circuitLoader=new CircuitBoardLoaderDrawable("Loading");
+        ImageView circuitView=new ImageView(this);
+        circuitView.setImageDrawable(circuitLoader);
+        circuitView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        loadingOverlay.addView(circuitView,new LinearLayout.LayoutParams(dp(264),dp(165)));
         status = new TextView(this);
         status.setText("Loading game…");
         status.setTextColor(0xffe6f7ff);
         status.setTextSize(13);
-        status.setPadding(dp(10),0,0,0);
+        status.setGravity(Gravity.CENTER);
+        status.setPadding(0,dp(4),0,dp(10));
         status.setContentDescription("Loading game");
         loadingOverlay.addView(status,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        launchIndicator=new RetroLaunchIndicator(this);
+        loadingOverlay.addView(launchIndicator,new LinearLayout.LayoutParams(dp(200),dp(10)));
         FrameLayout.LayoutParams statusParams = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         statusParams.gravity = Gravity.CENTER;
         root.addView(loadingOverlay, statusParams);
         android.content.SharedPreferences motionPrefs=getSharedPreferences("config",0);
-        launchIndicator.setRunning(TvMotionPolicy.motionAllowed(motionPrefs.getBoolean("gamingMotion",true),
+        boolean launchMotion=TvMotionPolicy.motionAllowed(motionPrefs.getBoolean("gamingMotion",true),
                 motionPrefs.contains("launcherMotionPreset"),motionPrefs.getInt("launcherMotionPreset",0),
                 motionPrefs.getInt("launcherAnimationMode",0),Build.VERSION.SDK_INT<26
-                        ||android.animation.ValueAnimator.areAnimatorsEnabled()));
+                        ||android.animation.ValueAnimator.areAnimatorsEnabled());
+        circuitLoader.setMotionAllowed(launchMotion);
+        circuitLoader.start();
+        launchIndicator.setRunning(launchMotion);
         setContentView(root);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 28 && insets != null) {
@@ -1341,6 +1351,7 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
     }
 
     private void hideLaunchOverlay(){
+        if(circuitLoader!=null)circuitLoader.stop();
         if(launchIndicator!=null)launchIndicator.setRunning(false);
         if(loadingOverlay!=null)loadingOverlay.setVisibility(View.GONE);
         updateVirtualGamepadVisibility();
@@ -3423,6 +3434,8 @@ public final class RetroPlayerActivity extends Activity implements InputManager.
         RetroInputHub.active(false, false);
         clearPhysical();
         stopRunner();
+        if (circuitLoader != null) circuitLoader.stop();
+        if (launchIndicator != null) launchIndicator.setRunning(false);
         if (gameView != null) gameView.release();
         pauseAudio();
         synchronized (audioLock) {

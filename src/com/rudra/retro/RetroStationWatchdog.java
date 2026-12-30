@@ -192,6 +192,18 @@ final class RetroStationWatchdog {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(pad, pad, pad, Math.round(10 * d));
 
+        String verText = "v1.4.1";
+        try {
+            String vn = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) verText = "v" + vn;
+        } catch (Exception ignored) {}
+        boolean allowMotion = !DetoxSmartEngine.isLowRamDevice(activity)
+                && (android.os.Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled());
+        BrandRevealCardView brandCard = new BrandRevealCardView(activity, verText, "DIAGNOSTICS · CONSOLE OS", allowMotion);
+        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(-1, Math.round(140 * d));
+        bcLp.bottomMargin = Math.round(14 * d);
+        body.addView(brandCard, bcLp);
+
         String badge = healthBadge(activity);
         int badgeColor = "HEALTHY".equals(badge) ? 0xFF48F0C8
                 : "PRESSURED".equals(badge) ? 0xFFFACC15

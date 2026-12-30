@@ -37,6 +37,11 @@ final class DetoxToggleSwitchDrawable extends Drawable {
     private static final int KNOB_OFF = 0xFFCBD5E1;
     private static final int KNOB_ON = Color.WHITE;
 
+    private int onStartColor = TRACK_ON_START;
+    private int onEndColor = TRACK_ON_END;
+    private int onBorderColor = TRACK_ON_BORDER;
+    private int activeHaloColor = ACTIVE_HALO;
+
     private final int widthPx;
     private final int heightPx;
     private final float density;
@@ -64,11 +69,16 @@ final class DetoxToggleSwitchDrawable extends Drawable {
     private int alpha = 255;
 
     DetoxToggleSwitchDrawable(float density, boolean checked) {
+        this(density, checked, 0);
+    }
+
+    DetoxToggleSwitchDrawable(float density, boolean checked, int accentColor) {
         this.density = Math.max(1f, density);
         this.heightPx = Math.round(24f * this.density);
         this.widthPx = Math.round(44f * this.density);
         this.checked = checked;
         this.progress = checked ? 1f : 0f;
+        if (accentColor != 0) setAccentColor(accentColor);
         setBounds(0, 0, widthPx, heightPx);
 
         trackPaint.setStyle(Paint.Style.FILL);
@@ -82,6 +92,21 @@ final class DetoxToggleSwitchDrawable extends Drawable {
         specularPaint.setStrokeCap(Paint.Cap.ROUND);
         shadowPaint.setStyle(Paint.Style.FILL);
         knobPaint.setStyle(Paint.Style.FILL);
+    }
+
+    void setAccentColor(int accent) {
+        int rgb = accent & 0x00FFFFFF;
+        int r = (accent >> 16) & 0xFF, g = (accent >> 8) & 0xFF, b = accent & 0xFF;
+        int deepR = Math.round(r * 0.72f), deepG = Math.round(g * 0.72f), deepB = Math.round(b * 0.72f);
+        int nextStart = 0xFF000000 | (deepR << 16) | (deepG << 8) | deepB;
+        int nextEnd = 0xFF000000 | rgb;
+        if (onStartColor == nextStart && onEndColor == nextEnd) return;
+        onStartColor = nextStart;
+        onEndColor = nextEnd;
+        onBorderColor = 0x99000000 | rgb;
+        activeHaloColor = 0x26000000 | rgb;
+        onTrackShader = null;
+        invalidateSelf();
     }
 
     void setMotionAllowed(boolean allowed) {
@@ -162,7 +187,7 @@ final class DetoxToggleSwitchDrawable extends Drawable {
         cachedBottom = b.bottom;
         onTrackShader = new LinearGradient(
                 b.left, b.centerY(), b.right, b.centerY(),
-                TRACK_ON_START, TRACK_ON_END, Shader.TileMode.CLAMP);
+                onStartColor, onEndColor, Shader.TileMode.CLAMP);
         onTrackPaint.setShader(onTrackShader);
     }
 
@@ -193,7 +218,7 @@ final class DetoxToggleSwitchDrawable extends Drawable {
             float haloPad = strokeW * 0.6f;
             haloRect.set(trackRect.left - haloPad, trackRect.top - haloPad,
                     trackRect.right + haloPad, trackRect.bottom + haloPad);
-            haloPaint.setColor(withScaledAlpha(ACTIVE_HALO, alphaScale * p));
+            haloPaint.setColor(withScaledAlpha(activeHaloColor, alphaScale * p));
             canvas.drawRoundRect(haloRect, radius + haloPad, radius + haloPad, haloPaint);
         }
 
@@ -201,14 +226,14 @@ final class DetoxToggleSwitchDrawable extends Drawable {
         trackPaint.setColor(withScaledAlpha(TRACK_OFF, alphaScale));
         canvas.drawRoundRect(trackRect, radius, radius, trackPaint);
 
-        // Rudra #00B7FF -> #48F0C8 gradient on-track fill
+        // Theme-synced gradient on-track fill
         if (p > 0.01f) {
             onTrackPaint.setAlpha(Math.max(0, Math.min(255, Math.round(alpha * p))));
             canvas.drawRoundRect(trackRect, radius, radius, onTrackPaint);
         }
 
         // Crisp hairline rim border
-        borderPaint.setColor(withScaledAlpha(lerpColor(TRACK_OFF_BORDER, TRACK_ON_BORDER, p), alphaScale));
+        borderPaint.setColor(withScaledAlpha(lerpColor(TRACK_OFF_BORDER, onBorderColor, p), alphaScale));
         canvas.drawRoundRect(trackRect, radius, radius, borderPaint);
 
         // Subtle inner top specular catchlight

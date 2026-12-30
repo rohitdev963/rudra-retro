@@ -80,6 +80,7 @@ final class RetroSettingsPanel {
     private int rebuildCount;
     private int pendingPopTheme = -1;
     private Runnable pendingTabRebuild;
+    private Runnable pendingPresetRebuild;
     private LinearLayout rightList;
     private ScrollView rightScroll;
     private View ambientGlow;
@@ -123,6 +124,10 @@ final class RetroSettingsPanel {
             rightList.removeCallbacks(pendingTabRebuild);
         }
         pendingTabRebuild = null;
+        if (pendingPresetRebuild != null && rightList != null) {
+            rightList.removeCallbacks(pendingPresetRebuild);
+        }
+        pendingPresetRebuild = null;
         dismissChildDialog();
         if (dialog != null && dialog.isShowing()) {
             AlertDialog current = dialog;
@@ -166,7 +171,8 @@ final class RetroSettingsPanel {
 
         ambientGlow = new View(activity);
         ambientGlow.setBackground(glowDrawable(accent));
-        shell.addView(ambientGlow, new FrameLayout.LayoutParams(dp(360), dp(260), Gravity.TOP | Gravity.LEFT));
+        ambientGlow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        shell.addView(ambientGlow, new FrameLayout.LayoutParams(-1, dp(380), Gravity.TOP));
 
         LinearLayout container = new LinearLayout(activity);
         container.setOrientation(LinearLayout.VERTICAL);
@@ -196,7 +202,7 @@ final class RetroSettingsPanel {
 
         LinearLayout titleRow = new LinearLayout(activity);
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView heading = label("Retro Game Station", 18, Color.WHITE, true);
+        TextView heading = label(touchMobile ? "Rudra Retro" : "Retro Game Station", 18, Color.WHITE, true);
         titleRow.addView(heading, new LinearLayout.LayoutParams(-2, -2));
 
         stationPill = label(host.enabled() ? "ON" : "OFF", 10, accent, true);
@@ -207,7 +213,9 @@ final class RetroSettingsPanel {
         titleRow.addView(stationPill, spLp);
         titles.addView(titleRow, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView subtitle = label("Emulators, video/audio presets, themes & library tools", 12, 0xFFB8D4E6, false);
+        TextView subtitle = label(
+                touchMobile ? "Themes, video/audio, cores & library tools" : "Emulators, video/audio presets, themes & library tools",
+                12, 0xFFB8D4E6, false);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(-1, -2);
         subLp.topMargin = dp(3);
         titles.addView(subtitle, subLp);
@@ -218,12 +226,12 @@ final class RetroSettingsPanel {
             host.openLibrary();
         });
         openLibBtn.setVisibility(host.enabled() ? View.VISIBLE : View.GONE);
-        LinearLayout.LayoutParams olLp = new LinearLayout.LayoutParams(-2, dp(34));
+        LinearLayout.LayoutParams olLp = new LinearLayout.LayoutParams(-2, dp(touchMobile ? 44 : 36));
         olLp.rightMargin = dp(8);
         header.addView(openLibBtn, olLp);
 
         closeBtn = headerPill("✕", "Close settings", this::dismiss);
-        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(36), dp(34)));
+        header.addView(closeBtn, new LinearLayout.LayoutParams(dp(touchMobile ? 44 : 38), dp(touchMobile ? 44 : 36)));
         container.addView(header, new LinearLayout.LayoutParams(-1, -2));
 
         View topRule = new View(activity);
@@ -249,6 +257,8 @@ final class RetroSettingsPanel {
         if (portraitMobile) {
             android.widget.HorizontalScrollView railScroll = new android.widget.HorizontalScrollView(activity);
             railScroll.setHorizontalScrollBarEnabled(false);
+            railScroll.setHorizontalFadingEdgeEnabled(true);
+            railScroll.setFadingEdgeLength(dp(36));
             railScroll.addView(navRail, new android.widget.HorizontalScrollView.LayoutParams(-2, -2));
             LinearLayout.LayoutParams rsLp = new LinearLayout.LayoutParams(-1, -2);
             rsLp.bottomMargin = dp(10);
@@ -267,7 +277,9 @@ final class RetroSettingsPanel {
             tab.setText(TAB_TITLES[i]);
             tab.setIncludeFontPadding(false);
             MenuTypography.set(tab, false, (portraitMobile ? 12 : 13) * activity.getResources().getDisplayMetrics().scaledDensity);
-            tab.setPadding(dp(portraitMobile ? 12 : 12), dp(portraitMobile ? 8 : 11), dp(portraitMobile ? 12 : 12), dp(portraitMobile ? 8 : 11));
+            tab.setPadding(dp(portraitMobile ? 14 : 12), dp(portraitMobile ? 10 : 11), dp(portraitMobile ? 14 : 12), dp(portraitMobile ? 10 : 11));
+            tab.setMinimumHeight(dp(portraitMobile ? 42 : 44));
+            tab.setGravity(Gravity.CENTER_VERTICAL);
             tab.setSingleLine(true);
             tab.setEllipsize(TextUtils.TruncateAt.END);
             tab.setFocusable(true);
@@ -422,7 +434,7 @@ final class RetroSettingsPanel {
                 cachedGlowDrawable = glowDrawable(accent);
                 ambientGlow.setBackground(cachedGlowDrawable);
             } else {
-                cachedGlowDrawable.setColors(new int[]{(accent & 0x00FFFFFF) | 0x36000000, 0x00000000});
+                cachedGlowDrawable.setColors(new int[]{(accent & 0x00FFFFFF) | 0x2E000000, (accent & 0x00FFFFFF) | 0x0F000000, 0x00000000});
             }
         }
         if (stationPill != null) {
@@ -485,27 +497,27 @@ final class RetroSettingsPanel {
     }
 
     private void buildGeneralTab() {
-        addSectionHeader("Station & Backdrop");
-        addSettingRow(
-                "Retro Game Station",
-                host.enabled() ? "Enabled" : "Disabled",
-                "Show the Retro Station shelf on the Gaming screen.",
-                true,
+        boolean isMobileDevice = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        addSectionHeader("Station & backdrop");
+        addPowerSwitchRow(
+                isMobileDevice ? "Show retro library" : "Retro Game Station",
+                host.enabled(),
+                isMobileDevice
+                        ? "Keep your retro game library enabled on Home"
+                        : "Show the Retro Station shelf on the Gaming screen",
                 () -> {
                     host.toggleEnabled();
                     refreshTabs();
                     rebuildRightPane(false);
                 });
 
-        boolean isMobileDevice = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         boolean backdropOn = retroPrefs.getBoolean("terrainBackdropEnabled", true);
-        addSettingRow(
+        addSettingSwitchRow(
                 isMobileDevice ? "Animated silk backdrop" : "Animated wireframe backdrop",
-                backdropOn ? "On" : "Off",
+                backdropOn,
                 isMobileDevice
-                        ? "Animates the flowing silk waves behind the title screen and game shelf."
-                        : "Renders the parallax retro terrain behind the game shelf.",
-                true,
+                        ? "Flowing silk waves behind the game library"
+                        : "Renders the parallax retro terrain behind the game shelf",
                 () -> {
                     boolean next = !retroPrefs.getBoolean("terrainBackdropEnabled", true);
                     retroPrefs.edit().putBoolean("terrainBackdropEnabled", next).apply();
@@ -518,11 +530,10 @@ final class RetroSettingsPanel {
         addDayNightRow(daylightOn);
 
         boolean autoOn = host.autoTheme();
-        addSettingRow(
+        addSettingSwitchRow(
                 "Auto theme by console",
-                autoOn ? "On" : "Off",
-                "Automatically shifts palette as you browse PlayStation, SNES, NES, GBA/GB/GBC, Sega (Genesis/CD/SMS/GG/SG-1000), and Arcade (CPS1–3/Neo Geo).",
-                true,
+                autoOn,
+                "Shifts palette automatically for each console you browse",
                 () -> {
                     host.toggleAutoTheme();
                     refreshTabs();
@@ -532,7 +543,14 @@ final class RetroSettingsPanel {
         String[] themes = host.themeNames();
         int[] accents = host.themeAccents();
         int idx = host.themeIndex();
-        addSectionHeader("Signature Themes (" + themes.length + ")");
+        addSectionHeader("Signature themes (" + themes.length + ")");
+        if (autoOn) {
+            TextView autoNote = label("Auto is active — tapping a theme switches to manual", 11, 0xB8C7D4E4, false);
+            LinearLayout.LayoutParams anLp = new LinearLayout.LayoutParams(-1, -2);
+            anLp.leftMargin = dp(4);
+            anLp.bottomMargin = dp(8);
+            rightList.addView(autoNote, anLp);
+        }
 
         boolean highContrast = configPrefs.getBoolean("highContrastFocus", false);
         for (int rowStart = 0; rowStart < themes.length; rowStart += 2) {
@@ -540,7 +558,7 @@ final class RetroSettingsPanel {
             pair.setTag("theme_pair_" + (rowStart / 2));
             pair.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-            plp.bottomMargin = dp(7);
+            plp.bottomMargin = dp(8);
             for (int col = 0; col < 2; col++) {
                 int i = rowStart + col;
                 if (i >= themes.length) {
@@ -549,16 +567,19 @@ final class RetroSettingsPanel {
                 }
                 final int themePick = i;
                 boolean picked = !autoOn && i == idx;
+                boolean isAutoCurrent = autoOn && i == idx;
                 int swAccent = accents[Math.max(0, Math.min(accents.length - 1, i))];
 
                 LinearLayout card = new LinearLayout(activity);
                 card.setId(View.generateViewId());
                 card.setOrientation(LinearLayout.HORIZONTAL);
                 card.setGravity(Gravity.CENTER_VERTICAL);
-                card.setPadding(dp(12), dp(10), dp(12), dp(10));
+                card.setMinimumHeight(dp(48));
+                card.setPadding(dp(12), dp(12), dp(12), dp(12));
                 card.setFocusable(true);
                 card.setClickable(true);
-                card.setBackground(themeCardBg(false, picked, swAccent, highContrast));
+                card.setBackground(themeCardBg(false, picked, isAutoCurrent, swAccent, highContrast));
+                card.setContentDescription(themes[i] + (picked ? ", selected" : isAutoCurrent ? ", active via Auto" : ""));
 
                 View dot = new View(activity);
                 GradientDrawable dotBg = new GradientDrawable();
@@ -570,7 +591,7 @@ final class RetroSettingsPanel {
                 dlp.rightMargin = dp(10);
                 card.addView(dot, dlp);
 
-                TextView nameView = label(themes[i], 12, picked ? Color.WHITE : 0xDCEAF6FF, picked);
+                TextView nameView = label(themes[i], 12, (picked || isAutoCurrent) ? Color.WHITE : 0xDCEAF6FF, picked || isAutoCurrent);
                 nameView.setSingleLine(true);
                 nameView.setEllipsize(TextUtils.TruncateAt.END);
                 card.addView(nameView, new LinearLayout.LayoutParams(0, -2, 1));
@@ -588,10 +609,17 @@ final class RetroSettingsPanel {
                         pendingPopTheme = -1;
                         if (allowMotion) checkView.post(badge::playPop);
                     }
+                } else if (isAutoCurrent) {
+                    TextView autoTag = label("Auto", 10, swAccent, true);
+                    autoTag.setPadding(dp(6), dp(2), dp(6), dp(2));
+                    styleBadge(autoTag, swAccent, true);
+                    LinearLayout.LayoutParams atLp = new LinearLayout.LayoutParams(-2, -2);
+                    atLp.leftMargin = dp(6);
+                    card.addView(autoTag, atLp);
                 }
 
                 card.setOnFocusChangeListener((v, focused) -> {
-                        card.setBackground(themeCardBg(focused, picked, swAccent, highContrast));
+                        card.setBackground(themeCardBg(focused, picked, isAutoCurrent, swAccent, highContrast));
                         if (focused && rightScroll != null && rightScroll.getHeight() > 0) {
                             int topY = pair.getTop() - dp(12);
                             int botY = pair.getBottom() + dp(12);
@@ -630,13 +658,20 @@ final class RetroSettingsPanel {
         }
     }
 
-    private GradientDrawable themeCardBg(boolean focused, boolean picked, int accent, boolean highContrast) {
+    private GradientDrawable themeCardBg(boolean focused, boolean picked, boolean isAutoCurrent, int accent, boolean highContrast) {
         if (focused) return DetoxDialogStyle.menuRow(true, highContrast, dp(12));
         if (picked) {
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(12));
             bg.setColor((accent & 0x00FFFFFF) | 0x29000000);
             bg.setStroke(Math.max(1, dp(1)), (accent & 0x00FFFFFF) | 0xA8000000);
+            return bg;
+        }
+        if (isAutoCurrent) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(12));
+            bg.setColor((accent & 0x00FFFFFF) | 0x16000000);
+            bg.setStroke(Math.max(1, dp(1)), (accent & 0x00FFFFFF) | 0x5C000000);
             return bg;
         }
         return DetoxDialogStyle.menuRow(false, false, dp(12));
@@ -647,6 +682,10 @@ final class RetroSettingsPanel {
             rightList.removeCallbacks(pendingTabRebuild);
         }
         pendingTabRebuild = null;
+        if (pendingPresetRebuild != null && rightList != null) {
+            rightList.removeCallbacks(pendingPresetRebuild);
+        }
+        pendingPresetRebuild = null;
     }
 
     private void scheduleTabRebuild() {
@@ -674,26 +713,49 @@ final class RetroSettingsPanel {
     }
 
     private void buildVideoAudioTab() {
-        addSectionHeader("Quick Video Preset");
+        addSectionHeader("Quick video preset");
         int preset = RetroEmulatorSettings.currentVideoPreset(configPrefs);
-        addSettingRow(
-                "Display preset",
-                RetroEmulatorSettings.VIDEO_PRESET_LABELS[preset],
-                "Select to cycle: Sharp Pixel, CRT Arcade, Smooth HD (recommended for 3D), Classic CRT Glow.",
-                true,
-                () -> {
-                    int next = (RetroEmulatorSettings.currentVideoPreset(configPrefs) + 1) % 4;
-                    RetroEmulatorSettings.applyVideoPreset(configPrefs, next);
-                    Toast.makeText(activity, "Preset: " + RetroEmulatorSettings.VIDEO_PRESET_LABELS[next], Toast.LENGTH_SHORT).show();
-                    rebuildRightPane(false);
+        final String[] dialNames = {"SHARP", "CRT", "SMOOTH", "GLOW"};
+        final String[] dialSubs = {
+                "Crisp integer pixels, zero blur",
+                "Classic scanline arcade tube",
+                "Filtered clarity for 3D games",
+                "Warm CRT glow + scanlines"
+        };
+        int dialInit = (preset >= 0 && preset < 4) ? preset : 0;
+        RotaryWheelView presetWheel = new RotaryWheelView(
+                activity, dialNames, dialSubs, dialInit, motionAllowed(),
+                picked -> {
+                    RetroEmulatorSettings.applyVideoPreset(configPrefs, picked);
+                    if (pendingPresetRebuild != null && rightList != null) {
+                        rightList.removeCallbacks(pendingPresetRebuild);
+                    }
+                    Runnable syncRows = () -> {
+                        pendingPresetRebuild = null;
+                        if (showing() && activeTab == TAB_VIDEO_AUDIO && rightList != null) {
+                            rebuildRightPane(false);
+                        }
+                    };
+                    pendingPresetRebuild = syncRows;
+                    if (rightList != null) rightList.postDelayed(syncRows, 680L);
                 });
+        LinearLayout.LayoutParams pwLp = new LinearLayout.LayoutParams(-1, dp(152));
+        pwLp.bottomMargin = dp(8);
+        rightList.addView(presetWheel, pwLp);
+        if (preset == 4) {
+            TextView customHint = label("Custom filter combination active — tap dial to apply a preset", 11, 0xB8CFE2F2, false);
+            LinearLayout.LayoutParams chLp = new LinearLayout.LayoutParams(-1, -2);
+            chLp.leftMargin = dp(4);
+            chLp.bottomMargin = dp(6);
+            rightList.addView(customHint, chLp);
+        }
 
-        addSectionHeader("Picture & Audio Defaults");
+        addSectionHeader("Picture & audio defaults");
         boolean smooth = configPrefs.getBoolean("retroSmoothFilter", false);
         addSettingRow(
                 "Picture filter",
                 smooth ? "Smooth" : "Sharp Pixel",
-                "Smooth softens scaled pixels (great for PS1); Sharp keeps crisp 8-bit/16-bit pixels.",
+                "Smooth softens scaled pixels (great for PS1); Sharp keeps crisp 8-bit/16-bit pixels",
                 true,
                 () -> {
                     configPrefs.edit().putBoolean("retroSmoothFilter", !smooth).apply();
@@ -707,7 +769,7 @@ final class RetroSettingsPanel {
         addSettingRow(
                 "Display filter",
                 filterLabel,
-                "Adds CRT scanlines or a handheld LCD subpixel grid across the emulator screen.",
+                "Adds CRT scanlines or a handheld LCD subpixel grid",
                 displayFilter != RetroGameView.DISPLAY_OFF,
                 false,
                 () -> {
@@ -725,7 +787,7 @@ final class RetroSettingsPanel {
         addSettingRow(
                 "Console bezel",
                 bezelLabel,
-                "Side-bar framing or ambient color glow when playing in Original aspect mode.",
+                "Side-bar framing or ambient color glow in Original aspect mode",
                 bezelMode != RetroGameView.BEZEL_OFF,
                 false,
                 () -> {
@@ -735,11 +797,10 @@ final class RetroSettingsPanel {
                 });
 
         boolean showFps = configPrefs.getBoolean("retroShowFps", false);
-        addSettingRow(
+        addSettingSwitchRow(
                 "FPS counter",
-                showFps ? "On" : "Off",
-                "Shows a compact real-time framerate badge during gameplay.",
-                true,
+                showFps,
+                "Shows a compact real-time framerate badge during gameplay",
                 () -> {
                     configPrefs.edit().putBoolean("retroShowFps", !showFps).apply();
                     rebuildRightPane(false);
@@ -749,7 +810,7 @@ final class RetroSettingsPanel {
         addSettingRow(
                 "In-game audio volume",
                 vol + "%",
-                "Default emulator volume level when launching games (cycles 25% / 50% / 75% / 85% / 100%).",
+                "Default emulator volume when launching games (25%–100%)",
                 true,
                 () -> {
                     int nextVol = nextVolumeStep(vol);
@@ -758,23 +819,21 @@ final class RetroSettingsPanel {
                 });
 
         boolean startMuted = configPrefs.getBoolean("retroStartMuted", false);
-        addSettingRow(
+        addSettingSwitchRow(
                 "Start games muted",
-                startMuted ? "Muted" : "Sound On",
-                "Launch games silent by default (still toggleable in the pause menu).",
-                false,
+                startMuted,
+                "Launch games silent by default (toggleable in the pause menu)",
                 () -> {
                     configPrefs.edit().putBoolean("retroStartMuted", !startMuted).apply();
                     rebuildRightPane(false);
                 });
 
-        addSectionHeader("Gameplay & Controls");
+        addSectionHeader("Gameplay & controls");
         boolean autoResume = configPrefs.getBoolean("retroAutoResume", true);
-        addSettingRow(
+        addSettingSwitchRow(
                 "Auto-resume latest save",
-                autoResume ? "On" : "Off",
-                "Automatically load the newest save state when launching a game.",
-                true,
+                autoResume,
+                "Automatically load the newest save state when launching a game",
                 () -> {
                     configPrefs.edit().putBoolean("retroAutoResume", !autoResume).apply();
                     rebuildRightPane(false);
@@ -784,7 +843,7 @@ final class RetroSettingsPanel {
         addSettingRow(
                 "Swap A/B · X/Y buttons",
                 swapButtons ? "Swapped" : "Standard",
-                "Swaps confirm/cancel face layout on controllers for Japanese vs Western layouts.",
+                "Swaps confirm/cancel face layout for Japanese vs Western controllers",
                 false,
                 () -> {
                     configPrefs.edit().putBoolean("retroSwapFaceButtons", !swapButtons).apply();
@@ -793,37 +852,40 @@ final class RetroSettingsPanel {
     }
 
     private void buildEmulatorsOverview() {
-        addSectionHeader("Bundled Consoles · Tap to configure");
+        boolean isMobileDevice = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        addSectionHeader("Bundled consoles · Changes apply next launch");
         for (String platform : RetroEmulatorSettings.CORE_PLATFORMS) {
             if (!RetroEmulators.supports(activity, platform)) continue;
             RetroEmulatorSettings.Option[] opts = RetroEmulatorSettings.optionsForPlatform(platform);
             boolean fill = RetroEmulatorSettings.fillScreen(activity, platform);
             String title = RetroEmulatorSettings.platformDisplayName(platform);
-            String aspectLabel = fill ? "Fill TV" : "Original aspect";
+            String aspectLabel = fill ? (isMobileDevice ? "Fill screen" : "Fill TV") : "Original aspect";
             String biosNote = "";
             if ("PlayStation".equals(platform)) {
                 String biosBadge = !ps1BiosChecked ? "BIOS: Checking…"
                         : (cachedPs1BiosName != null ? "BIOS: " + cachedPs1BiosName : "BIOS: Built-in HLE");
                 biosNote = " · " + biosBadge;
             }
-            String summary = opts.length + " core options · " + aspectLabel + biosNote + " (saved for next launch)";
+            String summary = opts.length + " options · " + aspectLabel + biosNote;
             addSettingRow(
                     title,
                     "Configure ›",
                     summary,
                     false,
+                    true,
+                    ConsoleGlyphDrawable.hardwareBitmap(activity, platform),
                     () -> {
                         selectedCore = platform;
                         rebuildRightPane(true);
                     });
         }
 
-        addSectionHeader("BIOS & System Files");
+        addSectionHeader("BIOS & system files");
         String ps1BiosValue = !ps1BiosChecked ? "Checking…" : (cachedPs1BiosName != null ? cachedPs1BiosName + " ›" : "Add file ›");
         addSettingRow(
                 "Add PlayStation BIOS",
                 ps1BiosValue,
-                "Import scph5501.bin / scph1001.bin into " + RetroEmulatorSettings.systemDirLabel("PlayStation") + ".",
+                "Import scph5501.bin / scph1001.bin into " + RetroEmulatorSettings.systemDirLabel("PlayStation"),
                 false,
                 () -> {
                     biosPickFromOverview = true;
@@ -831,20 +893,20 @@ final class RetroSettingsPanel {
                 });
         int sharedBiosCount = cachedSharedBiosCount;
         addSettingRow(
-                "Add Console / Arcade BIOS",
+                "Add console / arcade BIOS",
                 !ps1BiosChecked ? "Checking…" : (sharedBiosCount > 0 ? sharedBiosCount + " file(s) ›" : "Add file ›"),
-                "Import disksys.rom (FDS), gba_bios.bin, gb_bios.bin, Sega CD BIOS, or neogeo.zip (Neo Geo / Arcade) into " + RetroEmulatorSettings.systemDirLabel("NES") + ".",
+                "Import disksys.rom, gba_bios.bin, gb_bios.bin, Sega CD BIOS, or neogeo.zip into " + RetroEmulatorSettings.systemDirLabel("NES"),
                 false,
                 () -> {
                     biosPickFromOverview = true;
                     host.pickBiosFile("NES");
                 });
 
-        addSectionHeader("Performance Maintenance");
+        addSectionHeader("Performance maintenance");
         addSettingRow(
                 "Reset all cores to fast defaults",
                 "Restore 60fps ›",
-                "Resets PS1, SNES, NES, GBA/GB/GBC, Sega (Genesis/CD/SMS/GG/SG-1000), and Arcade (CPS1–3/Neo Geo) options to balanced smooth defaults.",
+                "Resets all bundled core options to balanced smooth defaults",
                 false,
                 () -> {
                     RetroEmulatorSettings.resetAllToDefaults(activity);
@@ -932,12 +994,13 @@ final class RetroSettingsPanel {
                     });
         }
 
-        addSectionHeader("Core Options");
+        addSectionHeader("Core options");
+        boolean isMobileCore = !activity.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         boolean fill = RetroEmulatorSettings.fillScreen(activity, platform);
         addSettingRow(
                 "Screen aspect",
-                fill ? "Fill TV screen" : "Original aspect",
-                "Fill TV stretches edge-to-edge; Original keeps the console's native proportions.",
+                fill ? (isMobileCore ? "Fill screen" : "Fill TV screen") : "Original aspect",
+                (isMobileCore ? "Fill screen" : "Fill TV") + " stretches edge-to-edge; Original keeps native proportions",
                 true,
                 () -> {
                     RetroEmulatorSettings.saveFillScreen(activity, platform, !fill);
@@ -975,38 +1038,48 @@ final class RetroSettingsPanel {
     }
 
     private void buildLibraryTab() {
-        addSectionHeader("ROM Folders & Scanning");
-        addSettingRow("Game library folders", "Manage ›", "Add or remove folders scanned for ROMs and disc images.", false, host::openFolders);
-        addSettingRow("Refresh library", "Scan now ›", "Rescan all configured folders for newly added games.", false, host::refreshLibrary);
+        addSectionHeader("ROM folders & scanning");
+        addSettingRow("Game library folders", "Manage ›", "Add or remove folders scanned for ROMs and disc images", false, host::openFolders);
+        addSettingRow("Refresh library", "Scan now ›", "Rescan all configured folders for newly added games", false, host::refreshLibrary);
 
-        addSectionHeader("Online Box Art & Cheats");
-        addSettingRow("Auto-fetch missing box art", "Download ›", "Matches games by title against online cover art catalogs (existing covers stay intact).", false, host::fetchAllArtwork);
-        addSettingRow("Auto-download cheats", "Fetch all ›", "Downloads .cht cheat files for your library where available.", false, host::downloadAllCheats);
+        addSectionHeader("Online box art & cheats");
+        addSettingRow("Auto-fetch missing box art", "Download ›", "Matches games by title against online cover art catalogs", false, host::fetchAllArtwork);
+        addSettingRow("Auto-download cheats", "Fetch all ›", "Downloads .cht cheat files for your library where available", false, host::downloadAllCheats);
         String raValue = RetroAchievementsClient.isLoggedIn(activity) ? RetroAchievementsClient.username(activity) + " ›" : "Sign in ›";
-        addSettingRow("RetroAchievements", raValue, "Connect your RetroAchievements.org account to track game achievements and unlock popups.", false, host::openRetroAchievements);
+        addSettingRow("RetroAchievements", raValue, "Track game achievements and unlock popups via RetroAchievements.org", false, host::openRetroAchievements);
 
         addSectionHeader("Maintenance");
-        addSettingRow("Remove unavailable games", "Clean ›", "Removes entries whose ROM files are no longer accessible.", false, host::removeUnavailable);
-        addSettingRow("Clear metadata cache", "Reset ›", "Clears cached lists, favorites and cheats without touching ROMs, covers, or save states.", false, host::clearMetadata);
+        addSettingRow("Remove unavailable games", "Clean ›", "Removes entries whose ROM files are no longer accessible", false, host::removeUnavailable);
+        addSettingRow("Clear metadata cache", "Reset ›", "Clears cached lists, favorites and cheats without touching ROMs, covers, or saves", false, host::clearMetadata);
     }
 
     private void buildHelpTab() {
-        addSectionHeader("Supported Consoles & Formats");
+        String verText = "v1.4.1";
+        try {
+            String vn = activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName;
+            if (vn != null && !vn.isEmpty()) verText = "v" + vn;
+        } catch (Exception ignored) {}
+        BrandRevealCardView brandCard = new BrandRevealCardView(activity, verText, "BYO ROMS · CONSOLE OS", motionAllowed());
+        LinearLayout.LayoutParams bcLp = new LinearLayout.LayoutParams(-1, dp(144));
+        bcLp.bottomMargin = dp(10);
+        rightList.addView(brandCard, bcLp);
+
+        addSectionHeader("Supported consoles & formats");
         addInfoCard("PlayStation (PS1)",
                 "PlayStation (.chd/.cue/.bin/.m3u). Multi-track .cue sheets load sibling .bin files automatically.");
-        addInfoCard("8-bit & 16-bit Consoles, Handhelds & Arcade",
-                "NES (.nes), SNES (.sfc/.smc), GBA (.gba), GB/GBC (.gb/.gbc), Sega Genesis / CD / SMS / GG / SG-1000 (.md/.gen/.chd/.cue/.sms/.gg/.sg), Arcade CPS1/CPS2/CPS3/Neo Geo (.zip — neogeo.zip BIOS for Neo Geo). Local or online PNG/JPG covers match by ROM name.");
-        addSectionHeader("Controllers & In-Game Shortcuts");
-        addInfoCard("TV Remote, USB/Bluetooth & Phone Gamepad",
-                "Press Back or hold Select + Start during gameplay to open Save/Load Slots, CRT Scanlines, Smooth Filter, Fast-Forward, and Phone Gamepad QR pairing.");
-        addSettingRow("Full troubleshooting guide", "Open ›", "View complete detailed help note.", false, host::openTroubleshooting);
+        addInfoCard("8-bit & 16-bit consoles, handhelds & arcade",
+                "NES (.nes), SNES (.sfc/.smc), GBA (.gba), GB/GBC (.gb/.gbc), Sega Genesis / CD / SMS / GG / SG-1000 (.md/.gen/.chd/.cue/.sms/.gg/.sg), Arcade CPS1/CPS2/CPS3/Neo Geo (.zip — neogeo.zip BIOS for Neo Geo).");
+        addSectionHeader("Controllers & in-game shortcuts");
+        addInfoCard("Touch, USB/Bluetooth & phone gamepad",
+                "Press Back or hold Select + Start during gameplay for Save/Load Slots, CRT Scanlines, Smooth Filter, Fast-Forward, and Phone Gamepad QR pairing.");
+        addSettingRow("Full troubleshooting guide", "Open ›", "View complete detailed help note", false, host::openTroubleshooting);
     }
 
     private void addSectionHeader(String title) {
-        TextView h = label(title.toUpperCase(), 10, currentAccent(), true);
+        TextView h = label(title, 12, currentAccent(), true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = rightList.getChildCount() == 0 ? dp(2) : dp(12);
-        lp.bottomMargin = dp(6);
+        lp.topMargin = rightList.getChildCount() == 0 ? dp(4) : dp(18);
+        lp.bottomMargin = dp(8);
         lp.leftMargin = dp(4);
         rightList.addView(h, lp);
     }
@@ -1114,7 +1187,7 @@ final class RetroSettingsPanel {
         row.addView(top, new LinearLayout.LayoutParams(-1, -2));
 
         TextView hintView = label(
-                initialDaylight ? "Daylight slate sky active · Tap to return to OLED Night" : "OLED Night active · Tap to switch to Daylight slate sky",
+                initialDaylight ? "Library backdrop: Daylight slate · Tap for OLED Night" : "Library backdrop: OLED Night · Tap for Daylight slate",
                 11, 0xB8CFE2F2, false);
         hintView.setPadding(0, dp(3), 0, 0);
         row.addView(hintView, new LinearLayout.LayoutParams(-1, -2));
@@ -1123,11 +1196,13 @@ final class RetroSettingsPanel {
             boolean daylight = !isNight;
             retroPrefs.edit().putBoolean("retroDaylightBackdrop", daylight).apply();
             hintView.setText(daylight
-                    ? "Daylight slate sky active · Tap to return to OLED Night"
-                    : "OLED Night active · Tap to switch to Daylight slate sky");
+                    ? "Library backdrop: Daylight slate · Tap for OLED Night"
+                    : "Library backdrop: OLED Night · Tap for Daylight slate");
+            row.setContentDescription("Sky mood (Night / Day), " + (daylight ? "Daylight slate" : "OLED Night"));
             host.onBackdropMoodChanged(daylight);
         });
         row.setOnClickListener(v -> toggle.toggle());
+        row.setContentDescription("Sky mood (Night / Day), " + (initialDaylight ? "Daylight slate" : "OLED Night"));
         row.setOnFocusChangeListener((v, focused) ->
                 row.setBackground(DetoxDialogStyle.menuRow(focused, highContrast, dp(12))));
 
@@ -1136,37 +1211,151 @@ final class RetroSettingsPanel {
         rightList.addView(row, rlp);
     }
 
+    private void addPowerSwitchRow(String title, boolean checked, String hint, Runnable action) {
+        boolean highContrast = configPrefs.getBoolean("highContrastFocus", false);
+        LinearLayout row = new LinearLayout(activity);
+        row.setId(View.generateViewId());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(14), dp(12), dp(12), dp(12));
+        row.setFocusable(true);
+        row.setClickable(true);
+        row.setBackground(DetoxDialogStyle.menuRow(false, highContrast, dp(12)));
+        row.setContentDescription(title + (checked ? ", On" : ", Off") + (hint != null && !hint.isEmpty() ? ". " + hint : ""));
+        row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View hostView, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(hostView, info);
+                info.setClassName("android.widget.Switch");
+                info.setCheckable(true);
+                info.setChecked(checked);
+            }
+        });
+
+        LinearLayout textCol = new LinearLayout(activity);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView titleView = label(title, 14, Color.WHITE, true);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        textCol.addView(titleView, new LinearLayout.LayoutParams(-1, -2));
+        if (hint != null && !hint.isEmpty()) {
+            TextView hintView = label(hint, 11, 0xB8CFE2F2, false);
+            hintView.setLineSpacing(dp(2), 1f);
+            LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
+            hlp.topMargin = dp(4);
+            textCol.addView(hintView, hlp);
+        }
+        row.addView(textCol, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        ConsolePowerSwitchDrawable pwr = new ConsolePowerSwitchDrawable(activity.getResources().getDisplayMetrics().density, checked);
+        pwr.setMotionAllowed(motionAllowed());
+        View pwrView = new View(activity);
+        pwrView.setBackground(pwr);
+        pwrView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(pwr.getIntrinsicWidth(), pwr.getIntrinsicHeight());
+        pLp.leftMargin = dp(10);
+        row.addView(pwrView, pLp);
+
+        row.setOnFocusChangeListener((v, focused) ->
+                row.setBackground(DetoxDialogStyle.menuRow(focused, highContrast, dp(12))));
+        row.setOnClickListener(v -> {
+            int rowIndex = indexOfFocusableRow(row);
+            int beforeRebuild = rebuildCount;
+            pwr.setChecked(!checked);
+            action.run();
+            if (showing() && rightList != null && rowIndex >= 0 && rebuildCount != beforeRebuild) {
+                restoreRowFocus(rowIndex);
+            }
+        });
+        row.setOnKeyListener((v, key, event) -> {
+            if (key == KeyEvent.KEYCODE_BUTTON_A && event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
+                v.performClick();
+                return true;
+            }
+            if (key == KeyEvent.KEYCODE_DPAD_LEFT && event.getAction() == KeyEvent.ACTION_DOWN) {
+                if (activeTab < tabButtons.size()) tabButtons.get(activeTab).requestFocus();
+                return true;
+            }
+            return false;
+        });
+        DetoxPointerFocus.install(row);
+
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        rlp.bottomMargin = dp(7);
+        rightList.addView(row, rlp);
+    }
+
+    private void addSettingSwitchRow(String title, boolean checked, String hint, Runnable action) {
+        addSettingRowInternal(title, checked ? "On" : "Off", true, checked, true, null, hint, action);
+    }
+
     private void addSettingRow(String title, String value, String hint, boolean accentValue, Runnable action) {
-        addSettingRow(title, value, hint, accentValue, true, action);
+        addSettingRow(title, value, hint, accentValue, true, null, action);
     }
 
     private void addSettingRow(String title, String value, String hint, boolean accentValue, boolean allowSwitch, Runnable action) {
+        addSettingRow(title, value, hint, accentValue, allowSwitch, null, action);
+    }
+
+    private void addSettingRow(String title, String value, String hint, boolean accentValue, boolean allowSwitch, android.graphics.Bitmap leadingIcon, Runnable action) {
+        boolean inferredSwitch = allowSwitch && ("On".equalsIgnoreCase(value) || "Off".equalsIgnoreCase(value)
+                || "Enabled".equalsIgnoreCase(value) || "Disabled".equalsIgnoreCase(value));
+        boolean inferredChecked = "On".equalsIgnoreCase(value) || "Enabled".equalsIgnoreCase(value);
+        addSettingRowInternal(title, value, inferredSwitch, inferredChecked, accentValue, leadingIcon, hint, action);
+    }
+
+    private void addSettingRowInternal(String title, String value, boolean isSwitch, boolean isOn, boolean accentValue, android.graphics.Bitmap leadingIcon, String hint, Runnable action) {
         int accent = currentAccent();
         boolean highContrast = configPrefs.getBoolean("highContrastFocus", false);
 
         LinearLayout row = new LinearLayout(activity);
         row.setId(View.generateViewId());
         row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setPadding(dp(14), dp(12), dp(14), dp(12));
         row.setFocusable(true);
         row.setClickable(true);
         row.setBackground(DetoxDialogStyle.menuRow(false, highContrast, dp(12)));
 
+        if (isSwitch) {
+            row.setContentDescription(title + (isOn ? ", On" : ", Off") + (hint != null && !hint.isEmpty() ? ". " + hint : ""));
+            row.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View hostView, android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(hostView, info);
+                    info.setClassName("android.widget.Switch");
+                    info.setCheckable(true);
+                    info.setChecked(isOn);
+                }
+            });
+        }
+
         LinearLayout top = new LinearLayout(activity);
         top.setGravity(Gravity.CENTER_VERTICAL);
+        if (leadingIcon != null) {
+            android.widget.ImageView iv = new android.widget.ImageView(activity);
+            iv.setImageBitmap(leadingIcon);
+            iv.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            iv.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            FrameLayout plate = new FrameLayout(activity);
+            GradientDrawable pBg = new GradientDrawable();
+            pBg.setCornerRadius(dp(9));
+            pBg.setColor(0x16FFFFFF);
+            plate.setBackground(pBg);
+            plate.setPadding(dp(4), dp(4), dp(4), dp(4));
+            plate.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(34), dp(34));
+            ilp.rightMargin = dp(12);
+            top.addView(plate, ilp);
+        }
         TextView titleView = label(title, 14, Color.WHITE, true);
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(titleView, new LinearLayout.LayoutParams(0, -2, 1));
 
-        if (allowSwitch && ("On".equalsIgnoreCase(value) || "Off".equalsIgnoreCase(value)
-                || "Enabled".equalsIgnoreCase(value) || "Disabled".equalsIgnoreCase(value)
-                || "Sound On".equalsIgnoreCase(value) || "Muted".equalsIgnoreCase(value))) {
-            boolean isOn = "On".equalsIgnoreCase(value) || "Enabled".equalsIgnoreCase(value) || "Sound On".equalsIgnoreCase(value);
-            DetoxToggleSwitchDrawable sw = new DetoxToggleSwitchDrawable(activity.getResources().getDisplayMetrics().density, isOn);
+        if (isSwitch) {
+            DetoxToggleSwitchDrawable sw = new DetoxToggleSwitchDrawable(activity.getResources().getDisplayMetrics().density, isOn, accent);
             sw.setMotionAllowed(motionAllowed());
             View swView = new View(activity);
             swView.setBackground(sw);
+            swView.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(sw.getIntrinsicWidth(), sw.getIntrinsicHeight());
             swLp.leftMargin = dp(10);
             top.addView(swView, swLp);
@@ -1185,6 +1374,7 @@ final class RetroSettingsPanel {
             hintView.setLineSpacing(dp(2), 1f);
             LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(-1, -2);
             hlp.topMargin = dp(4);
+            if (leadingIcon != null) hlp.leftMargin = dp(46);
             row.addView(hintView, hlp);
         }
 
@@ -1306,11 +1496,15 @@ final class RetroSettingsPanel {
 
     private GradientDrawable glowDrawable(int accent) {
         GradientDrawable glow = new GradientDrawable();
-        glow.setShape(GradientDrawable.OVAL);
+        glow.setShape(GradientDrawable.RECTANGLE);
         glow.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-        glow.setGradientRadius(dp(220));
-        glow.setGradientCenter(0.24f, 0.25f);
-        glow.setColors(new int[]{(accent & 0x00FFFFFF) | 0x36000000, 0x00000000});
+        glow.setGradientRadius(dp(300));
+        glow.setGradientCenter(0.18f, 0.14f);
+        glow.setColors(new int[]{
+                (accent & 0x00FFFFFF) | 0x2E000000,
+                (accent & 0x00FFFFFF) | 0x0F000000,
+                0x00000000
+        });
         return glow;
     }
 
@@ -1365,7 +1559,29 @@ final class RetroSettingsPanel {
             for (String name : new String[]{"parentPanel", "topPanel", "contentPanel", "customPanel", "custom", "buttonPanel"}) {
                 int id = target.getContext().getResources().getIdentifier(name, "id", "android");
                 View panel = id == 0 ? null : target.findViewById(id);
-                if (panel != null) { panel.setBackgroundColor(Color.TRANSPARENT); panel.setPadding(0, 0, 0, 0); }
+                if (panel != null) {
+                    panel.setBackgroundColor(Color.TRANSPARENT);
+                    panel.setPadding(0, 0, 0, 0);
+                    if (!"topPanel".equals(name) && !"buttonPanel".equals(name)) {
+                        android.view.ViewGroup.LayoutParams pLp = panel.getLayoutParams();
+                        if (pLp != null) {
+                            pLp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                            pLp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                            panel.setLayoutParams(pLp);
+                        }
+                    }
+                }
+            }
+            if (rightScroll != null && rightScroll.getParent() instanceof View) {
+                View cur = (View) rightScroll.getParent();
+                for (int depth = 0; depth < 3 && cur != null; depth++) {
+                    android.view.ViewGroup.LayoutParams cLp = cur.getLayoutParams();
+                    if (cLp != null && cLp.height == android.view.ViewGroup.LayoutParams.WRAP_CONTENT) {
+                        cLp.height = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+                        cur.setLayoutParams(cLp);
+                    }
+                    cur = cur.getParent() instanceof View ? (View) cur.getParent() : null;
+                }
             }
             return;
         }
