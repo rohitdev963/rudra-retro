@@ -18,6 +18,14 @@ Rudra Retro TV includes or interacts with the following third-party open-source 
 ## Companion Web UI Credits (MIT)
 - Adapted UI micro-interactions in `assets/phone_companion.html` retain upstream MIT credits for **barisdogansutcu** (`average-chipmunk-44`) and **neerajbaniwal** (`hungry-mule-59`).
 
+## Native Android Canvas UI Credits (MIT — Uiverse.io)
+- **`CircuitBoardLoaderDrawable.java`** — adapted from **Vosoone** (`smooth-penguin-53`, MIT License)
+- **`BrandRevealCardView.java`** — adapted from **Smit-Prajapati** (`spicy-rat-83`, MIT License)
+- **`VoltageButtonDrawable.java`** — adapted from **Pradeepsaranbishnoi** (`dull-mole-49`, MIT License)
+- **`ConsolePowerSwitchDrawable.java`** — adapted from **vinodjangid07** (`quick-moth-22`, MIT License)
+- **`RotaryWheelView.java`** — adapted from **byllzz** (`little-wombat-0`, MIT License)
+- **`DetoxMatrixRainDrawable.java`** — adapted from **whoisyourdeadie** / **bianca-git** (`smart-lionfish-44`, MIT License)
+
 ## Libretro API & Bundled Cores (Release APK)
 The signed release APK bundles precompiled `arm64-v8a` and `armeabi-v7a` libretro cores (not stored in Git history due to binary size). Upstream sources and licenses:
 - **Libretro API header (`native/retro/include/libretro.h`)** — MIT License (`libretro/libretro-common`)
