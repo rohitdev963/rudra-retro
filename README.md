@@ -35,13 +35,17 @@
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/settings-general.png" width="210" alt="General & Theme Settings with Console Power Switch" />
+  <img src="docs/screenshots/demo.gif" width="260" alt="Rudra Retro v1.4.1 Live Demo — Rotary Dial, Power Switch, Live Themes, Emulators & Brand Reveal" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/settings-general.png" width="205" alt="General & Theme Settings with Console Power Switch" />
   &nbsp;
-  <img src="docs/screenshots/settings-video.png" width="210" alt="Video & Audio Settings with Rotary Preset Dial" />
+  <img src="docs/screenshots/settings-video.png" width="205" alt="Video & Audio Settings with Rotary Preset Dial" />
   &nbsp;
-  <img src="docs/screenshots/settings-emulators.png" width="210" alt="Emulators List with Hardware Console Icons" />
+  <img src="docs/screenshots/settings-emulators.png" width="205" alt="Emulators List with Hardware Console Icons" />
   &nbsp;
-  <img src="docs/screenshots/settings-about.png" width="210" alt="Brushed Gold Brand Reveal Card" />
+  <img src="docs/screenshots/settings-about.png" width="205" alt="Brushed Gold Brand Reveal Card" />
 </p>
 
 <p align="center">
